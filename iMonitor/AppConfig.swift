@@ -101,6 +101,14 @@ enum AppConfig {
     @UserDefaultsWrapper(key: "accessibilityGrantedOnce", default: false)
     static var accessibilityGrantedOnce: Bool
 
+    // MARK: - Screen lock password
+
+    /// Whether the first-use screen-lock password setup was completed - the user
+    /// either chose a custom password or continued with the default. Keeps the
+    /// setup editor from appearing before every lock.
+    @UserDefaultsWrapper(key: "screenLockFirstUsePasswordSetupCompleted", default: false)
+    static var screenLockFirstUsePasswordSetupCompleted: Bool
+
     /// Posted after the settings pane changes any of the menu-bar options above.
     /// A notification rather than a setter, matching the mostly-static AppConfig.
     static let preferencesChangedNotification = Notification.Name("iMonitorPreferencesChanged")

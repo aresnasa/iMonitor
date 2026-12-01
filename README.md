@@ -68,11 +68,14 @@ this does **not** lock the login session: background apps keep running, download
 continue, and no system lock screen or system password prompt appears.
 
 Unlocking always asks for a password. The default password is **universe42**.
-You can set any non-empty custom password in **Settings › Screen Lock**; there
-are no length or character rules. The lock captures raw key events, so use
-characters your keyboard produces without IME composition. While the lock is on,
-the keyboard is used only to type the password, and mouse input is fully
-suppressed.
+On the first lock, if no custom password is configured, iMonitor opens a setup
+panel: set a custom password or continue with the default. The same panel is
+available later under **Settings › Screen Lock** with **Set Password…** /
+**Change Password…**; changing asks for the current password (the custom one or
+`universe42`). There are no length or character rules. The lock captures raw key
+events, so use characters your keyboard produces without IME composition. While
+the lock is on, the keyboard is used only to type the password, and mouse input
+is fully suppressed.
 
 The default password **universe42** always unlocks. If a custom password is set,
 entering `universe42` also clears that custom password and reverts to the

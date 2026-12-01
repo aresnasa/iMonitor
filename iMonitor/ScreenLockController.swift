@@ -35,6 +35,7 @@ final class ScreenLockController: NSObject {
     private var appBeforeLock: NSRunningApplication?
     private var workspaceObserver: NSObjectProtocol?
     private var isPresentingAlert = false
+    private var passwordEditorController: ScreenLockPasswordEditorController?
 
     private override init() {
         super.init()
@@ -75,6 +76,61 @@ final class ScreenLockController: NSObject {
     // MARK: - Lock / unlock
 
     func lock() {
+        guard !isLocked, !isPresentingAlert, passwordEditorController == nil else { return }
+
+        guard AccessibilityPermission.isGranted else {
+            isPresentingAlert = true
+            defer { isPresentingAlert = false }
+            presentAccessibilityAlert()
+            return
+        }
+
+        if !ScreenLockPassword.hasCustomPassword,
+            !AppConfig.screenLockFirstUsePasswordSetupCompleted
+        {
+            presentFirstUsePasswordSetup()
+            return
+        }
+
+        performLock()
+    }
+
+    /// Opens the password editor from Settings. This only changes configuration,
+    /// so it does not need Accessibility; the lock itself still checks it.
+    func presentPasswordEditor() {
+        guard !isLocked, !isPresentingAlert, passwordEditorController == nil else { return }
+        let mode: ScreenLockPasswordEditorMode =
+            ScreenLockPassword.hasCustomPassword ? .settingsChange : .settingsSet
+        presentPasswordEditor(mode: mode) { _ in }
+    }
+
+    private func presentFirstUsePasswordSetup() {
+        presentPasswordEditor(mode: .firstUse) { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .saved, .useDefault:
+                self.performLock()
+            case .cancelled:
+                break
+            }
+        }
+    }
+
+    private func presentPasswordEditor(
+        mode: ScreenLockPasswordEditorMode,
+        onFinished: @escaping (ScreenLockPasswordEditorResult) -> Void
+    ) {
+        guard passwordEditorController == nil else { return }
+        let editor = ScreenLockPasswordEditorController(mode: mode) { [weak self] result in
+            guard let self = self else { return }
+            self.passwordEditorController = nil
+            onFinished(result)
+        }
+        passwordEditorController = editor
+        editor.present()
+    }
+
+    private func performLock() {
         guard !isLocked, !isPresentingAlert else { return }
 
         guard AccessibilityPermission.isGranted else {
@@ -169,6 +225,7 @@ final class ScreenLockController: NSObject {
             guard let self = self, self.isLocked else { return }
             if clearedCustomPassword {
                 ScreenLockPassword.clearCustomPassword()
+                AppConfig.screenLockFirstUsePasswordSetupCompleted = true
             }
             self.unlock()
             if clearedCustomPassword {

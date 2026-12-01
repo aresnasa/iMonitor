@@ -214,7 +214,6 @@ struct ProcessColumnSettingsView: View {
 /// the grant state is surfaced right where the button lives.
 struct ScreenLockSettingsView: View {
     @State private var accessibilityGranted = AccessibilityPermission.isGranted
-    @State private var newPassword = ""
     @State private var passwordIsSet = ScreenLockPassword.hasCustomPassword
 
     var body: some View {
@@ -269,40 +268,29 @@ struct ScreenLockSettingsView: View {
             Divider()
 
             HStack(spacing: 6) {
-                SecureField("Lock password", text: $newPassword)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11))
-                    .onSubmit(savePassword)
-                Button(passwordIsSet ? "Change" : "Set", action: savePassword)
-                    .controlSize(.small)
-                    .disabled(newPassword.isEmpty)
-                if passwordIsSet {
-                    Button("Clear", action: clearPassword)
-                        .controlSize(.small)
-                }
-            }
-
-            HStack(alignment: .top, spacing: 4) {
                 Image(systemName: passwordIsSet ? "key.fill" : "key")
-                    .font(.system(size: 9))
-                    .padding(.top, 1)
+                    .font(.system(size: 10))
                 Text(
                     passwordIsSet
-                        ? "Custom password set. The default password "
-                            + "\(ScreenLockPassword.defaultPassword) also unlocks and resets it."
-                        : "Using the default password "
-                            + "\(ScreenLockPassword.defaultPassword)."
+                        ? "Custom password set."
+                        : "Using the default password \(ScreenLockPassword.defaultPassword)."
                 )
-                .font(.system(size: 9))
+                .font(.system(size: 10))
                 .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(passwordIsSet ? "Change Password\u{2026}" : "Set Password\u{2026}") {
+                    AppDelegate.shared.screenLockController.presentPasswordEditor()
+                }
+                .controlSize(.small)
             }
 
             Text(
-                "No complexity rules: any non-empty password is accepted. The lock "
-                    + "captures keystrokes directly, so use characters your keyboard produces "
-                    + "without IME composition. The default password "
-                    + "\(ScreenLockPassword.defaultPassword) always unlocks."
+                "The first lock offers password setup automatically when no custom password "
+                    + "exists. Changing it asks for the current password (or "
+                    + "\(ScreenLockPassword.defaultPassword)). No complexity rules: any "
+                    + "non-empty password is accepted, but use characters your keyboard can "
+                    + "type directly. \(ScreenLockPassword.defaultPassword) always unlocks and "
+                    + "resets a custom password."
             )
             .font(.system(size: 9))
             .foregroundColor(.secondary)
@@ -319,19 +307,6 @@ struct ScreenLockSettingsView: View {
         ) { _ in
             passwordIsSet = ScreenLockPassword.hasCustomPassword
         }
-    }
-
-    private func savePassword() {
-        guard !newPassword.isEmpty else { return }
-        ScreenLockPassword.setCustomPassword(newPassword)
-        passwordIsSet = true
-        newPassword = ""
-    }
-
-    private func clearPassword() {
-        ScreenLockPassword.clearCustomPassword()
-        passwordIsSet = false
-        newPassword = ""
     }
 }
 
