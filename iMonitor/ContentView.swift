@@ -229,7 +229,12 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: 240)
+            // The list takes every point the panel has left after the fixed
+            // header/overview/sort chrome (and the settings pane when shown).
+            // A fixed cap here left the lower half of a resized panel empty;
+            // rows already scroll, so growing the viewport just shows more of
+            // them.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color("ContentBGColor"))
