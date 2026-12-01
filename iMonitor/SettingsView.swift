@@ -215,8 +215,7 @@ struct ProcessColumnSettingsView: View {
 struct ScreenLockSettingsView: View {
     @State private var accessibilityGranted = AccessibilityPermission.isGranted
     @State private var newPassword = ""
-    @State private var passwordIsSet = ScreenLockPassword.isSet
-    @State private var passwordError: String?
+    @State private var passwordIsSet = ScreenLockPassword.hasCustomPassword
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -260,8 +259,8 @@ struct ScreenLockSettingsView: View {
 
             Text(
                 "Covers every display and blocks keyboard and mouse input without "
-                    + "locking macOS. Background apps keep running and idle sleep is suppressed "
-                    + "until you unlock."
+                    + "locking macOS. Unlocking always requires a password. Background "
+                    + "apps keep running and idle sleep is suppressed until you unlock."
             )
             .font(.system(size: 9))
             .foregroundColor(.secondary)
@@ -270,7 +269,7 @@ struct ScreenLockSettingsView: View {
             Divider()
 
             HStack(spacing: 6) {
-                SecureField("New lock password", text: $newPassword)
+                SecureField("Lock password", text: $newPassword)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11))
                     .onSubmit(savePassword)
@@ -289,26 +288,21 @@ struct ScreenLockSettingsView: View {
                     .padding(.top, 1)
                 Text(
                     passwordIsSet
-                        ? "Password set: unlocking requires it; the mouse-hold gesture and "
-                            + "\u{2303}\u{2325}\u{2318}L are disabled."
-                        : "No password: unlocking uses the mouse-hold gesture or "
-                            + "\u{2303}\u{2325}\u{2318}L."
+                        ? "Custom password set. The default password "
+                            + "\(ScreenLockPassword.defaultPassword) also unlocks and resets it."
+                        : "Using the default password "
+                            + "\(ScreenLockPassword.defaultPassword)."
                 )
                 .font(.system(size: 9))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            if let passwordError = passwordError {
-                Text(passwordError)
-                    .font(.system(size: 9))
-                    .foregroundColor(.red.opacity(0.85))
-            }
-
             Text(
-                "Use 1\u{2013}64 printable ASCII characters. If the password is forgotten, "
-                    + "type the recovery code \(ScreenLockPassword.recoveryCode) at the lock "
-                    + "screen and press Return: the password is cleared and the screen unlocks."
+                "No complexity rules: any non-empty password is accepted. The lock "
+                    + "captures keystrokes directly, so use characters your keyboard produces "
+                    + "without IME composition. The default password "
+                    + "\(ScreenLockPassword.defaultPassword) always unlocks."
             )
             .font(.system(size: 9))
             .foregroundColor(.secondary)
@@ -323,29 +317,21 @@ struct ScreenLockSettingsView: View {
         .onReceive(
             NotificationCenter.default.publisher(for: ScreenLockPassword.changedNotification)
         ) { _ in
-            passwordIsSet = ScreenLockPassword.isSet
-        }
-        .onChange(of: newPassword) { _ in
-            passwordError = nil
+            passwordIsSet = ScreenLockPassword.hasCustomPassword
         }
     }
 
     private func savePassword() {
         guard !newPassword.isEmpty else { return }
-        if ScreenLockPassword.set(newPassword) {
-            passwordIsSet = true
-            newPassword = ""
-            passwordError = nil
-        } else {
-            passwordError = "Use 1\u{2013}64 printable ASCII characters."
-        }
+        ScreenLockPassword.setCustomPassword(newPassword)
+        passwordIsSet = true
+        newPassword = ""
     }
 
     private func clearPassword() {
-        ScreenLockPassword.clear()
+        ScreenLockPassword.clearCustomPassword()
         passwordIsSet = false
         newPassword = ""
-        passwordError = nil
     }
 }
 

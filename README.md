@@ -10,7 +10,7 @@ A macOS menu bar system monitor that displays CPU, Memory, GPU utilization and n
 - **Per-Process Details** — CPU%, memory and GPU% for each process, sortable by network, CPU, memory or GPU
 - **Hide Menu Bar Icons** — An arrow and separator that tuck icons you choose out of sight (ported from Hidden Bar), with auto-collapse and expand-on-hover
 - **Hidden Icons Dropdown** — Double-click the arrow (or the iMonitor icon) to list every menu-bar icon in one dropdown — fully hidden ones and icons squeezed behind the notch included — click to open, ⌘-drag to rearrange, without expanding the bar
-- **Screen Lock (Input Lock)** — Cover every display and block keyboard/mouse input without locking the macOS session. Unlock by holding the left mouse button for 2 seconds and releasing, by pressing ⌃⌥⌘L, or with an optional lock password; a built-in recovery code clears a forgotten password. Background apps keep running, and the input hook exists only while the lock is on.
+- **Screen Lock (Input Lock)** — Cover every display and block keyboard/mouse input without locking the macOS session. Unlocking asks for a password: the default is `universe42`, and a custom password can be configured in Settings with no complexity rules. `universe42` always unlocks and clears a custom password. Background apps keep running, and the input hook exists only while the lock is on.
 - **Dark Mode** — Automatically adapts to system appearance
 - **Universal Binary** — Native support for Apple Silicon (arm64) and Intel (x86_64)
 
@@ -67,18 +67,17 @@ display and suppress keyboard, mouse and trackpad input. Unlike macOS's own lock
 this does **not** lock the login session: background apps keep running, downloads
 continue, and no system lock screen or system password prompt appears.
 
-By default, hold the left mouse button for two seconds and release — the pointer
-is parked on the ring in the middle of the main display — or press **⌃⌥⌘L** again
-to unlock. You can set an optional lock password in **Settings › Screen Lock**.
-With a password set, the hold gesture and the shortcut no longer unlock; type
-the password on the lock screen and press **Return**. Only 1–64 printable ASCII
-characters are accepted, because the lock captures keys at the HID layer and
-IME-composed text could not be reproduced reliably at unlock time.
+Unlocking always asks for a password. The default password is **universe42**.
+You can set any non-empty custom password in **Settings › Screen Lock**; there
+are no length or character rules. The lock captures raw key events, so use
+characters your keyboard produces without IME composition. While the lock is on,
+the keyboard is used only to type the password, and mouse input is fully
+suppressed.
 
-If the password is forgotten, type the recovery code **universe42** at the lock
-screen and press **Return**. It clears the stored password and unlocks; the next
-lock uses the hold gesture again. The password is stored only as a salted
-SHA-256 hash. The fixed recovery code makes this a convenience lock, not a
+The default password **universe42** always unlocks. If a custom password is set,
+entering `universe42` also clears that custom password and reverts to the
+default. Custom passwords are stored only as a salted SHA-256 hash. Because the
+default password is fixed and public, this is a convenience screen lock, not a
 security boundary.
 
 Blocking input needs the **Accessibility permission**. The event tap is installed
