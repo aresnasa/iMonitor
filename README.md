@@ -94,11 +94,15 @@ the lock is up, use the password or Touch ID to unlock.
 
 Blocking input needs the **Accessibility permission**. The event tap is installed
 only while the lock is up and removed immediately on unlock, so iMonitor adds no
-input-processing cost in normal use. While locked, display and system idle sleep
-are suppressed so background work continues and the normal macOS login screen
-does not take over; normal sleeping resumes on unlock. If macOS itself sleeps or
-shows the login window, iMonitor releases the input block so the system password
-field stays usable.
+input-processing cost in normal use. While locked, iMonitor holds kernel power
+assertions (`PreventUserIdleSystemSleep`, `PreventUserIdleDisplaySleep`,
+`PreventDiskIdle`) plus a user-initiated activity token: the Mac does not idle
+sleep, dim the display or park disks, and iMonitor's samplers stay out of App
+Nap. Background builds, downloads and renders therefore keep running while the
+lock is up; thermal throttling and Low Power Mode remain under macOS control.
+Normal sleeping resumes on unlock. If macOS itself sleeps or shows the login
+window, iMonitor releases the input block so the system password field stays
+usable.
 
 ## Requirements
 

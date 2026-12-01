@@ -31,12 +31,12 @@ final class ScreenLockController: NSObject {
     private var passwordBuffer = ""
     private var inputTap: InputTap?
     private var cursorBeforeLock: CGPoint?
-    private var activity: NSObjectProtocol?
     private var appBeforeLock: NSRunningApplication?
     private var workspaceObserver: NSObjectProtocol?
     private var isPresentingAlert = false
     private var passwordEditorController: ScreenLockPasswordEditorController?
     private let touchIDAuthenticator = ScreenLockTouchIDAuthenticator()
+    private let powerAssertion = ScreenLockPowerAssertion()
 
     private override init() {
         super.init()
@@ -174,7 +174,7 @@ final class ScreenLockController: NSObject {
         }
         activateWindows()
         parkCursor(touchIDAvailable: lockModel.touchIDAvailable)
-        keepDisplayAwake(true)
+        keepSystemAwake(true)
         AppLogger.info(
             "ScreenLock: locked (displays=\(windows.count), touchID=\(lockModel.touchIDAvailable))")
     }
@@ -192,7 +192,7 @@ final class ScreenLockController: NSObject {
         lockModel.touchIDMessage = nil
         passwordQueue.sync { self.passwordBuffer = "" }
         closeWindows()
-        keepDisplayAwake(false)
+        keepSystemAwake(false)
         if restoreUserContext {
             if let cursor = cursorBeforeLock {
                 CGWarpMouseCursorPosition(cursor)
@@ -500,19 +500,16 @@ final class ScreenLockController: NSObject {
         }
     }
 
-    /// Keep the cover visible and the session awake while the lock is up. Both
-    /// display sleep and idle system sleep are suppressed: letting the Mac sleep
-    /// would turn the lock into the normal macOS login screen on wake, which is
-    /// exactly what this feature is meant to avoid.
-    private func keepDisplayAwake(_ awake: Bool) {
+    /// Keep the cover visible and the whole system awake while the lock is up:
+    /// idle system sleep, display dimming and disk parking are suppressed, and
+    /// the samplers stay out of App Nap. Letting the Mac sleep would turn the
+    /// lock into the normal macOS login screen on wake, which is exactly what
+    /// this feature is meant to avoid.
+    private func keepSystemAwake(_ awake: Bool) {
         if awake {
-            guard activity == nil else { return }
-            activity = ProcessInfo.processInfo.beginActivity(
-                options: [.userInitiated, .idleDisplaySleepDisabled],
-                reason: "iMonitor screen lock is active")
-        } else if let activity = activity {
-            ProcessInfo.processInfo.endActivity(activity)
-            self.activity = nil
+            powerAssertion.acquire()
+        } else {
+            powerAssertion.release()
         }
     }
 
