@@ -325,6 +325,9 @@ struct ScreenLockSettingsView: View {
         ) { _ in
             passwordIsSet = ScreenLockPassword.isSet
         }
+        .onChange(of: newPassword) { _ in
+            passwordError = nil
+        }
     }
 
     private func savePassword() {

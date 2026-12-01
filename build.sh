@@ -13,12 +13,15 @@ set -euo pipefail
 #    ./build.sh --release 1.2.3 --dry-run
 #    ./build.sh --release 1.2.3 --skip-brew
 #    ./build.sh --release 1.2.3 --fix-sha
+#    ./build.sh --release 1.2.3 --no-proxy
 #    ./build.sh --help                # Show this help
 #
 #  Environment variables (optional):
 #    SIGN_IDENTITY     Code-sign identity (default: auto — the local "iMonitor
 #                      Local Signing" certificate when present, otherwise ad-hoc)
 #    MARKETING_VERSION Override version string
+#    RELEASE_PROXY     Proxy for GitHub/Homebrew publishing
+#                      (default: http://127.0.0.1:7890)
 # ─────────────────────────────────────────────────────────────────────────────
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,6 +37,13 @@ GITHUB_OWNER="aresnasa"
 GITHUB_REPO="iMonitor"
 HOMEBREW_TAP_REPO="homebrew-tap"
 LOCAL_TAP_CASK="/opt/homebrew/Library/Taps/${GITHUB_OWNER}/homebrew-tap/Casks/imonitor.rb"
+
+# Every GitHub/Homebrew network operation (gh, git push, curl, brew fetch) is
+# routed through this local proxy — direct connections to GitHub are unreliable
+# from this network. Override with RELEASE_PROXY / --proxy; opt out with
+# --no-proxy.
+DEFAULT_RELEASE_PROXY="http://127.0.0.1:7890"
+RELEASE_PROXY="${RELEASE_PROXY:-$DEFAULT_RELEASE_PROXY}"
 
 # ── Paths ────────────────────────────────────────────────────────────────────
 BUILD_DIR="./build"
@@ -68,6 +78,7 @@ info()    { echo -e "  ${DIM}$1${RESET}"; }
 
 # Download DMG from a GitHub release and compute its SHA256.
 # Sets SHA256_DMG. Fails if the asset is missing.
+# Uses the release proxy exported by setup_release_proxy (HTTPS_PROXY).
 # Bounded: GitHub's CDN occasionally stalls a transfer mid-flight, and a bare
 # `curl` waits forever — abort slow/stalled transfers and retry instead.
 verify_dmg_from_github() {
@@ -146,6 +157,41 @@ push_cask_to_tap() {
     fi
 }
 
+# Route every outbound GitHub/Homebrew request through the release proxy.
+# gh, curl, git-over-HTTPS and brew all honour HTTP(S)_PROXY, so exporting
+# these once covers DMG verification, git tag/main pushes, gh release uploads
+# and the Homebrew tap clone/push + brew fetch.
+setup_release_proxy() {
+    if $PROXY_DISABLED; then
+        unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
+        info "Proxy disabled (--no-proxy) — publishing directly"
+        return 0
+    fi
+
+    [[ "$RELEASE_PROXY" =~ ^[a-zA-Z][a-zA-Z0-9+.-]*://([^/:]+):([0-9]+)/?$ ]] \
+        || fail "Invalid proxy URL: ${RELEASE_PROXY} (expected e.g. http://127.0.0.1:7890)"
+    local proxy_host="${BASH_REMATCH[1]}" proxy_port="${BASH_REMATCH[2]}"
+
+    # A dead proxy would turn every publish step into a long timeout — surface
+    # it before building anything instead.
+    if ! nc -z -G 2 "$proxy_host" "$proxy_port" >/dev/null 2>&1; then
+        if $DRY_RUN; then
+            warn "Proxy ${RELEASE_PROXY} is not reachable (dry run: continuing)"
+            return 0
+        fi
+        fail "Proxy ${RELEASE_PROXY} is not reachable — start it, or pass --no-proxy"
+    fi
+
+    export HTTP_PROXY="$RELEASE_PROXY" HTTPS_PROXY="$RELEASE_PROXY" ALL_PROXY="$RELEASE_PROXY"
+    export http_proxy="$RELEASE_PROXY" https_proxy="$RELEASE_PROXY" all_proxy="$RELEASE_PROXY"
+    success "Publishing via proxy ${RELEASE_PROXY}"
+
+    # SSH remotes bypass HTTP proxies; warn so a hung push is not a mystery.
+    if git remote get-url origin 2>/dev/null | grep -qE '^(ssh://|git@)'; then
+        warn "origin uses SSH — the proxy only covers HTTPS traffic (gh/curl/brew/HTTPS git)"
+    fi
+}
+
 # ── Defaults ─────────────────────────────────────────────────────────────────
 # Prefer the stable local self-signed identity when it exists and the caller did
 # not pick an identity: its designated requirement pins the bundle id plus the
@@ -170,6 +216,8 @@ SKIP_BREW=false
 SKIP_BUILD=false
 FORCE=false
 FIX_SHA=false
+PROXY_DISABLED=false
+PROXY_ARG_SET=false
 
 # ── Argument parsing ─────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
@@ -188,6 +236,14 @@ while [[ $# -gt 0 ]]; do
         --skip-brew)  SKIP_BREW=true; shift ;;
         --skip-build) SKIP_BUILD=true; shift ;;
         --force)      FORCE=true; shift ;;
+        --proxy)
+            RELEASE_PROXY="${2:-}"
+            [ -n "$RELEASE_PROXY" ] || fail "--proxy requires a URL (e.g. http://127.0.0.1:7890)"
+            PROXY_DISABLED=false
+            PROXY_ARG_SET=true
+            shift 2
+            ;;
+        --no-proxy)   PROXY_DISABLED=true; shift ;;
         --fix-sha)    FIX_SHA=true; RELEASE_MODE=true; SKIP_BUILD=true; shift ;;
         --help|-h)
             cat <<HELP
@@ -207,6 +263,9 @@ Release:
   --skip-build      Use existing DMG (skip build step)
   --fix-sha         Re-download DMG from GitHub & fix cask SHA only
   --force           Overwrite existing tag/release
+  --proxy URL       Proxy for GitHub/Homebrew traffic
+                    (default: http://127.0.0.1:7890)
+  --no-proxy        Publish without a proxy
 
 Other:
   --help, -h        Show this help
@@ -215,6 +274,8 @@ Environment:
   SIGN_IDENTITY      Code-sign identity (default: auto — local "iMonitor
                      Local Signing" certificate when present, otherwise "-")
   MARKETING_VERSION  Override version string
+  RELEASE_PROXY      Proxy for GitHub/Homebrew traffic
+                     (default: http://127.0.0.1:7890)
 HELP
             exit 0
             ;;
@@ -228,6 +289,8 @@ if ! $RELEASE_MODE; then
     $SKIP_BREW  && fail "--skip-brew requires --release"
     $SKIP_BUILD && fail "--skip-build requires --release"
     $FORCE      && fail "--force requires --release"
+    $PROXY_DISABLED && fail "--no-proxy requires --release"
+    $PROXY_ARG_SET  && fail "--proxy requires --release"
 fi
 
 if $CLEAN; then
@@ -254,6 +317,9 @@ if $RELEASE_MODE; then
     # Validate version format
     echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$' \
         || fail "Invalid version: $VERSION"
+
+    # Route gh / git push / curl / brew through the proxy for this run.
+    setup_release_proxy
 
     # Dry-run implies skip-build
     if $DRY_RUN; then
@@ -283,6 +349,11 @@ if $RELEASE_MODE; then
     echo -e "${CYAN}${BOLD}║   iMonitor – Release Automation                  ║${RESET}"
     echo -e "${CYAN}${BOLD}╚══════════════════════════════════════════════════╝${RESET}"
     echo -e "  ${DIM}Version:${RESET}   ${BOLD}${VERSION}${RESET}  Dry run: $($DRY_RUN && echo "YES" || echo "no")"
+    if $PROXY_DISABLED; then
+        echo -e "  ${DIM}Proxy:${RESET}     ${BOLD}disabled${RESET}"
+    else
+        echo -e "  ${DIM}Proxy:${RESET}     ${BOLD}${RELEASE_PROXY}${RESET}"
+    fi
     echo ""
 fi
 

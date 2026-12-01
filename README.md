@@ -129,9 +129,13 @@ Download the latest zip from [Releases](https://github.com/aresnasa/iMonitor/rel
 ./build.sh --release 1.2.3 --skip-brew    # Skip Homebrew cask update
 ./build.sh --release 1.2.3 --fix-sha      # Fix cask SHA from existing GitHub release
 ./build.sh --release 1.2.3 --force        # Overwrite existing tag/release
+./build.sh --release 1.2.3 --proxy http://127.0.0.1:7890  # Custom proxy
+./build.sh --release 1.2.3 --no-proxy     # Publish without a proxy
 ```
 
 The `--release` flag runs the full release cycle: build universal binary + DMG, create & push git tag, create GitHub Release with the DMG, and update the Homebrew tap (`aresnasa/homebrew-tap`) cask.
+
+All GitHub/Homebrew traffic (`gh`, `git push`, `curl`, `brew fetch`) goes through the proxy at `http://127.0.0.1:7890` by default (override with `--proxy URL` or the `RELEASE_PROXY` env var, disable with `--no-proxy`). The script probes the proxy before building so a dead proxy fails fast instead of timing out mid-publish.
 
 **Prerequisites:** `gh` CLI authenticated (`gh auth login`) and git push access.
 
