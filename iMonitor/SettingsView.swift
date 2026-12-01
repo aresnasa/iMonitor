@@ -72,6 +72,10 @@ struct SettingsView: View {
 
             Divider()
 
+            ScreenLockSettingsView()
+
+            Divider()
+
             MenuBarSettingsView()
 
             Divider()
@@ -201,6 +205,72 @@ struct ProcessColumnSettingsView: View {
             Text("Order of the resource columns in the process list.")
                 .font(.system(size: 9))
                 .foregroundColor(.secondary)
+        }
+    }
+}
+
+/// Input lock: covers every display and suppresses keyboard/mouse events
+/// without locking the macOS session. Blocking input needs Accessibility, so
+/// the grant state is surfaced right where the button lives.
+struct ScreenLockSettingsView: View {
+    @State private var accessibilityGranted = AccessibilityPermission.isGranted
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Screen Lock")
+                .font(.system(size: 11, weight: .semibold))
+
+            HStack(spacing: 6) {
+                Button(action: { AppDelegate.shared.screenLockController.lock() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 10))
+                        Text("Lock Screen Now")
+                            .font(.system(size: 11))
+                    }
+                }
+                .controlSize(.small)
+
+                Spacer()
+
+                Image(
+                    systemName: accessibilityGranted
+                        ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                )
+                .font(.system(size: 10))
+                .foregroundStyle(accessibilityGranted ? .green : .orange)
+                Text(
+                    accessibilityGranted
+                        ? "Input blocking ready" : "Accessibility permission required"
+                )
+                .font(.system(size: 10))
+                .foregroundColor(.secondary)
+
+                if !accessibilityGranted {
+                    Button("Grant\u{2026}") {
+                        AccessibilityPermission.request()
+                        AccessibilityPermission.openSystemSettings()
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            Text(
+                "Covers every display and blocks keyboard and mouse input without "
+                    + "locking macOS. Background apps keep running and idle sleep is suppressed "
+                    + "until you unlock. Hold the left mouse button for "
+                    + "\(Int(ScreenLockController.holdToUnlockDuration)) seconds, then release, "
+                    + "or press \u{2303}\u{2325}\u{2318}L to unlock."
+            )
+            .font(.system(size: 9))
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(
+                for: AccessibilityPermission.mayHaveChangedNotification)
+        ) { _ in
+            accessibilityGranted = AccessibilityPermission.isGranted
         }
     }
 }

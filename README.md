@@ -10,6 +10,7 @@ A macOS menu bar system monitor that displays CPU, Memory, GPU utilization and n
 - **Per-Process Details** — CPU%, memory and GPU% for each process, sortable by network, CPU, memory or GPU
 - **Hide Menu Bar Icons** — An arrow and separator that tuck icons you choose out of sight (ported from Hidden Bar), with auto-collapse and expand-on-hover
 - **Hidden Icons Dropdown** — Double-click the arrow (or the iMonitor icon) to list every menu-bar icon in one dropdown — fully hidden ones and icons squeezed behind the notch included — click to open, ⌘-drag to rearrange, without expanding the bar
+- **Screen Lock (Input Lock)** — Cover every display and block keyboard/mouse input without locking the macOS session; hold the left mouse button for 2 seconds and release, or press ⌃⌥⌘L to unlock. Background apps keep running, and the input hook exists only while the lock is on.
 - **Dark Mode** — Automatically adapts to system appearance
 - **Universal Binary** — Native support for Apple Silicon (arm64) and Intel (x86_64)
 
@@ -58,6 +59,23 @@ the arrow does not appear after enabling a feature, add it under
 **Accessibility permission** to read other apps' icons (it prompts on first use).
 On macOS 27, hiding is per app and uses the system's own menu-bar visibility, so
 iMonitor needs that permission for hiding too.
+
+## Screen Lock
+
+Choose **Lock Screen** from the iMonitor menu (or press **⌃⌥⌘L**) to cover every
+display and suppress keyboard, mouse and trackpad input. Unlike macOS's own lock,
+this does **not** lock the login session: background apps keep running, downloads
+continue, and no password prompt or system lock screen appears.
+
+Hold the left mouse button for two seconds and release — the pointer is parked
+on the ring in the middle of the main display — or press **⌃⌥⌘L** again to unlock.
+Blocking input needs the **Accessibility permission**. The event tap is installed
+only while the lock is up and removed immediately on unlock, so iMonitor adds no
+input-processing cost in normal use. While locked, display and system idle sleep
+are suppressed so background work continues and the normal macOS login screen
+does not take over; normal sleeping resumes on unlock. If macOS itself sleeps or
+shows the login window, iMonitor releases the input block so the system password
+field stays usable.
 
 ## Requirements
 

@@ -41,6 +41,15 @@ struct ContentView: View {
                             systemName: showSettings ? "gearshape.fill" : "gearshape")
                     }
                     Divider()
+                    Button(action: {
+                        // Locking covers the panel; close the menu first.
+                        DispatchQueue.main.async {
+                            AppDelegate.shared.screenLockController.lock()
+                        }
+                    }) {
+                        menuLabel("Lock Screen", systemName: "lock")
+                    }
+                    Divider()
                     Button(action: { AppDelegate.shared.performUpdate() }) {
                         menuLabel("Check for Updates…", systemName: "arrow.clockwise")
                     }

@@ -52,6 +52,7 @@
 		C87A7FB158CBBE6AFA578D90 /* NativeVisibilityEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83FA3B8B5C5EB19EA3DCAC68 /* NativeVisibilityEngine.swift */; };
 		C96D2943FBC8611CA2BF75C6 /* StatusBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9D6E8E44BE44F7490A7572D /* StatusBarView.swift */; };
 		CE18F50668B3C9A43A734D23 /* MenuBarEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02575A2E5176A2DDB4099F64 /* MenuBarEngine.swift */; };
+		DDAD386FB5D94153E942B41A /* ScreenLockController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60675CCF96353428E11B149 /* ScreenLockController.swift */; };
 		F3C3B23633E86DFF436B9013 /* NettopIPAggregator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 206723C2C26FCC4941161856 /* NettopIPAggregator.swift */; };
 		FC7EDA245F405C0C7769831E /* NotchOverflow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F06DEA764E3B609D24E6B71 /* NotchOverflow.swift */; };
 		FC9FC6F180EE760A7D17045F /* MenuBarItemMover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67D0C34192E92C20C96B72C7 /* MenuBarItemMover.swift */; };
@@ -94,6 +95,7 @@
 		8B588EA33C2E793496B1D147 /* SystemItemClickForwarder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemItemClickForwarder.swift; sourceTree = "<group>"; };
 		8D93416FD87367FD9E3DC73A /* OverflowRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverflowRowView.swift; sourceTree = "<group>"; };
 		9FD928B9627F2D3CFF44DFB6 /* SystemMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemMonitor.swift; sourceTree = "<group>"; };
+		A60675CCF96353428E11B149 /* ScreenLockController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenLockController.swift; sourceTree = "<group>"; };
 		AF69C35735CF2BFD708A6FAF /* ListViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListViewModel.swift; sourceTree = "<group>"; };
 		B1B5A8DDA6B0EC24F7D2853C /* Utils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Utils.swift; sourceTree = "<group>"; };
 		B50740B11D3815E58EA39639 /* Preview Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Preview Assets.xcassets"; sourceTree = "<group>"; };
@@ -166,6 +168,7 @@
 				E7B6A14EA4C47CCA67F0795B /* Network.swift */,
 				4278522D2BDDD523CFAC62F9 /* PermissionOnboarding.swift */,
 				3988A1F107CEAD378D4B01FC /* ProcessEntity.swift */,
+				A60675CCF96353428E11B149 /* ScreenLockController.swift */,
 				C6000C2555780235B42C5B3B /* SettingsView.swift */,
 				B892AD57B6F0C2E9D9B2229E /* StatusBarIconView.swift */,
 				D9D6E8E44BE44F7490A7572D /* StatusBarView.swift */,
@@ -254,7 +257,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 				};
 			};
@@ -351,6 +354,7 @@
 				8C0093DB126449F6AB55F950 /* ProcessColumnsModel.swift in Sources */,
 				7F282E46AEBC408E33E3CF4D /* ProcessEntity.swift in Sources */,
 				0CDE3DA617D30DB97DAE3C8C /* ProcessGPUSampler.swift in Sources */,
+				DDAD386FB5D94153E942B41A /* ScreenLockController.swift in Sources */,
 				B9F6ABE95D9CDEEDA5DDBE37 /* SettingsView.swift in Sources */,
 				3409204EA75E445FC012EBBE /* StatusBarIconView.swift in Sources */,
 				C96D2943FBC8611CA2BF75C6 /* StatusBarView.swift in Sources */,
@@ -394,7 +398,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 0.5.19;
+				MARKETING_VERSION = 0.5.20;
 				OTHER_CFLAGS = (
 					"$(inherited)",
 					"-fobjc-arc",
@@ -553,7 +557,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 0.5.19;
+				MARKETING_VERSION = 0.5.20;
 				OTHER_CFLAGS = (
 					"$(inherited)",
 					"-fobjc-arc",

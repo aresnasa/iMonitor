@@ -28,6 +28,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var permissionOnboardingController: PermissionOnboardingController?
     private var didSetupMenuBarFeatures = false
     let updateManager = UpdateManager()
+    // Screen lock: covers every display and blocks keyboard/mouse input without
+    // asking macOS to lock the session. The input tap exists only while locked.
+    let screenLockController = ScreenLockController.shared
     @ObservedObject var globalModel = SharedStore.globalModel
     @ObservedObject var systemDataModel = SharedStore.systemDataModel
     @ObservedObject var statusDataModel = SharedStore.statusDataModel
@@ -128,12 +131,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if self?.handleScreenLockShortcut(event) == true { return }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if flags == [.command, .shift] && event.charactersIgnoringModifiers == "m" {
                 DispatchQueue.main.async { self?.togglePanel(self) }
             }
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if self?.handleScreenLockShortcut(event) == true { return nil }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if flags == [.command, .shift] && event.charactersIgnoringModifiers == "m" {
                 self?.togglePanel(self)
@@ -496,6 +501,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
+        // Screen lock. Shown here and on the Hidden Bar arrow's menu; the
+        // shortcut is also handled globally by the key monitors, so it works
+        // while another app is frontmost.
+        let lockItem = NSMenuItem(
+            title: "Lock Screen",
+            action: #selector(lockScreenFromMenu(_:)),
+            keyEquivalent: "l")
+        lockItem.keyEquivalentModifierMask = [.control, .option, .command]
+        lockItem.target = self
+        menu.addItem(lockItem)
+
+        menu.addItem(NSMenuItem.separator())
+
         // Check for Updates…
         let updateItem = NSMenuItem(
             title: updateManager.isUpdating ? "Updating…" : "Check for Updates…",
@@ -620,6 +638,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func performUpdateFromMenu(_ sender: AnyObject?) {
         performUpdate()
+    }
+
+    @objc private func lockScreenFromMenu(_ sender: AnyObject?) {
+        // Let the menu's tracking loop unwind before an app-level cover appears.
+        DispatchQueue.main.async { [weak self] in
+            self?.screenLockController.lock()
+        }
+    }
+
+    /// ⌃⌥⌘L toggles the screen lock. While locked, the lock's event tap normally
+    /// consumes this chord before it reaches these monitors; they stay in place
+    /// as a fallback if the tap is unavailable or macOS disabled it.
+    private func handleScreenLockShortcut(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([
+            .control, .option, .command, .shift,
+        ])
+        guard flags == [.control, .option, .command],
+            event.keyCode == 37  // kVK_ANSI_L, the same physical key the tap checks
+        else { return false }
+
+        if screenLockController.isLocked {
+            // Do not build windows or show an alert inside the event monitor's
+            // own dispatch; let the event finish first.
+            DispatchQueue.main.async { [weak self] in
+                self?.screenLockController.unlock()
+            }
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.screenLockController.lock()
+            }
+        }
+        return true
     }
 
     @objc private func showNotchItemsFromMenu(_ sender: AnyObject?) {
@@ -919,6 +969,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillResignActive(_ aNotification: Notification) {
         self.globalModel.viewShowing = false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // Release the event tap if the app goes away while the screen lock is
+        // up. No focus/cursor restoration: the app is quitting.
+        screenLockController.unlock(restoreUserContext: false)
     }
 }
 
