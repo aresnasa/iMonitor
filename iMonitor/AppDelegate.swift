@@ -659,6 +659,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         else { return false }
 
         if screenLockController.isLocked {
+            // A password-protected lock must not be bypassed by this fallback.
+            guard screenLockController.canUnlockWithShortcut else { return true }
             // Do not build windows or show an alert inside the event monitor's
             // own dispatch; let the event finish first.
             DispatchQueue.main.async { [weak self] in

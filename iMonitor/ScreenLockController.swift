@@ -29,10 +29,20 @@ final class ScreenLockController: NSObject {
     /// Whether the input lock is currently active.
     private(set) var isLocked = false
 
+    /// True when the current lock can be opened with the mouse-hold gesture or
+    /// the unlock shortcut. A configured password disables both paths, so the
+    /// keyboard-monitor fallback in AppDelegate must not bypass it.
+    var canUnlockWithShortcut: Bool {
+        isLocked && !lockModel.requiresPassword
+    }
+
     private var windows: [ScreenLockWindow] = []
-    private let holdModel = ScreenLockHoldModel()
+    private let lockModel = ScreenLockModel()
     private let holdQueue = DispatchQueue(label: "com.aresnasa.iMonitor.screenlock.hold")
     private var holdStartTime: DispatchTime?
+    private let passwordQueue = DispatchQueue(
+        label: "com.aresnasa.iMonitor.screenlock.password")
+    private var passwordBuffer = ""
     private var inputTap: InputTap?
     private var cursorBeforeLock: CGPoint?
     private var activity: NSObjectProtocol?
@@ -87,7 +97,15 @@ final class ScreenLockController: NSObject {
             presentAccessibilityAlert()
             return
         }
-        guard startInputTap() else {
+
+        // A focused SecureField in Settings enables Secure Event Input, which
+        // can prevent a freshly installed keyboard tap from seeing events.
+        for window in NSApp.windows {
+            window.makeFirstResponder(nil)
+        }
+
+        let passwordRequired = ScreenLockPassword.isSet
+        guard startInputTap(passwordRequired: passwordRequired) else {
             isPresentingAlert = true
             defer { isPresentingAlert = false }
             presentTapFailureAlert()
@@ -95,7 +113,11 @@ final class ScreenLockController: NSObject {
         }
 
         isLocked = true
-        holdModel.isHolding = false
+        lockModel.isHolding = false
+        lockModel.requiresPassword = passwordRequired
+        lockModel.passwordLength = 0
+        lockModel.errorMessage = nil
+        passwordQueue.sync { self.passwordBuffer = "" }
         appBeforeLock = NSWorkspace.shared.frontmostApplication.flatMap {
             $0.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : $0
         }
@@ -108,9 +130,10 @@ final class ScreenLockController: NSObject {
             return
         }
         activateWindows()
-        warpCursorToUnlockTarget()
+        warpCursorToUnlockTarget(passwordRequired: passwordRequired)
         keepDisplayAwake(true)
-        AppLogger.info("ScreenLock: locked (displays=\(windows.count))")
+        AppLogger.info(
+            "ScreenLock: locked (displays=\(windows.count), password=\(passwordRequired))")
     }
 
     func unlock(restoreUserContext: Bool = true) {
@@ -121,7 +144,10 @@ final class ScreenLockController: NSObject {
         // underlying app still cannot receive events.
         stopInputTap()
         cancelHold()
-        holdModel.isHolding = false
+        lockModel.isHolding = false
+        lockModel.passwordLength = 0
+        lockModel.errorMessage = nil
+        passwordQueue.sync { self.passwordBuffer = "" }
         closeWindows()
         keepDisplayAwake(false)
         if restoreUserContext {
@@ -140,32 +166,49 @@ final class ScreenLockController: NSObject {
     /// Called by the event tap (on its own thread) for every event that reaches
     /// it while locked. Returning nil suppresses the event for the whole system.
     fileprivate func handleLockedEvent(
-        type: CGEventType, event: CGEvent
+        type: CGEventType, event: CGEvent, passwordRequired: Bool
     ) -> Unmanaged<CGEvent>? {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             // The tap was disabled (a slow callback, or Secure Event Input).
             // InputTap already re-enabled it; drop a hold that may be running.
             cancelHold()
+            if passwordRequired {
+                clearPasswordEntry()
+            }
         case .keyDown:
-            if isUnlockShortcut(event) {
+            if passwordRequired {
+                handlePasswordKey(event)
+            } else if isUnlockShortcut(event) {
                 cancelHold()
                 requestUnlock()
             }
         case .leftMouseDown:
-            beginHold()
+            if !passwordRequired {
+                beginHold()
+            }
         case .leftMouseUp:
-            releaseHold()
+            if !passwordRequired {
+                releaseHold()
+            }
         default:
             break
         }
         return nil
     }
 
-    private func requestUnlock() {
+    private func requestUnlock(recoveryUsed: Bool = false) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.isLocked else { return }
+            if recoveryUsed {
+                // Clear the stored password first so the next lock no longer
+                // asks for it, then open the cover and tell the user.
+                ScreenLockPassword.clear()
+            }
             self.unlock()
+            if recoveryUsed {
+                self.presentRecoveryClearedNotice()
+            }
         }
     }
 
@@ -177,7 +220,7 @@ final class ScreenLockController: NSObject {
             self.holdStartTime = .now()
             DispatchQueue.main.async {
                 guard self.isLocked else { return }
-                self.holdModel.isHolding = true
+                self.lockModel.isHolding = true
             }
         }
     }
@@ -195,7 +238,7 @@ final class ScreenLockController: NSObject {
             }
             self.holdStartTime = nil
             DispatchQueue.main.async {
-                self.holdModel.isHolding = false
+                self.lockModel.isHolding = false
             }
             if heldLongEnough {
                 self.requestUnlock()
@@ -208,7 +251,135 @@ final class ScreenLockController: NSObject {
             guard let self = self else { return }
             self.holdStartTime = nil
             DispatchQueue.main.async {
-                self.holdModel.isHolding = false
+                self.lockModel.isHolding = false
+            }
+        }
+    }
+
+    // MARK: - Password entry
+
+    /// Called on the event tap thread for each key-down while a password is
+    /// required. All keyboard events are still swallowed for the rest of the
+    /// system; only the password state machine below sees them.
+    private func handlePasswordKey(_ event: CGEvent) {
+        // Key repeats would append the same character over and over.
+        if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return }
+
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        switch keyCode {
+        case 36, 76:  // Return / keypad Enter
+            submitPassword()
+            return
+        case 51, 117:  // Delete / forward delete
+            deletePasswordCharacter()
+            return
+        case 53:  // Escape clears the field
+            clearPasswordEntry()
+            return
+        default:
+            break
+        }
+
+        // Command/Control combinations are shortcuts, not password text.
+        let shortcutModifiers: CGEventFlags = [.maskCommand, .maskControl]
+        if !event.flags.intersection(shortcutModifiers).isEmpty { return }
+
+        guard let typed = printableString(for: event) else { return }
+        appendPassword(typed)
+    }
+
+    /// The lock screen only accepts printable ASCII, matching what Settings
+    /// accepts. The HID layer sees raw key events, so IME-composed text and
+    /// non-ASCII input could not be reproduced reliably at unlock time.
+    private func printableString(for event: CGEvent) -> String? {
+        var length = 0
+        var buffer = [UniChar](repeating: 0, count: 8)
+        event.keyboardGetUnicodeString(
+            maxStringLength: buffer.count,
+            actualStringLength: &length,
+            unicodeString: &buffer)
+        guard length > 0, length <= buffer.count else { return nil }
+
+        let string = String(utf16CodeUnits: buffer, count: length)
+        guard !string.isEmpty else { return nil }
+        let isPrintableASCII = string.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII && scalar.value >= 0x20 && scalar.value < 0x7F
+        }
+        return isPrintableASCII ? string : nil
+    }
+
+    private func appendPassword(_ text: String) {
+        passwordQueue.async { [weak self] in
+            guard let self = self else { return }
+            guard self.passwordBuffer.count < ScreenLockPassword.maximumLength else { return }
+            self.passwordBuffer += text
+            if self.passwordBuffer.count > ScreenLockPassword.maximumLength {
+                self.passwordBuffer = String(
+                    self.passwordBuffer.prefix(ScreenLockPassword.maximumLength))
+            }
+            let count = self.passwordBuffer.count
+            DispatchQueue.main.async {
+                self.lockModel.passwordLength = count
+                self.lockModel.errorMessage = nil
+            }
+        }
+    }
+
+    private func deletePasswordCharacter() {
+        passwordQueue.async { [weak self] in
+            guard let self = self, !self.passwordBuffer.isEmpty else { return }
+            self.passwordBuffer.removeLast()
+            let count = self.passwordBuffer.count
+            DispatchQueue.main.async {
+                self.lockModel.passwordLength = count
+                self.lockModel.errorMessage = nil
+            }
+        }
+    }
+
+    private func clearPasswordEntry() {
+        passwordQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.passwordBuffer = ""
+            DispatchQueue.main.async {
+                self.lockModel.passwordLength = 0
+                self.lockModel.errorMessage = nil
+            }
+        }
+    }
+
+    private func submitPassword() {
+        passwordQueue.async { [weak self] in
+            guard let self = self else { return }
+            let candidate = self.passwordBuffer
+            guard !candidate.isEmpty else { return }
+
+            if ScreenLockPassword.isRecoveryCode(candidate) {
+                self.passwordBuffer = ""
+                AppLogger.info("ScreenLock: recovery code accepted; clearing the password")
+                DispatchQueue.main.async {
+                    self.lockModel.passwordLength = 0
+                    self.lockModel.errorMessage = nil
+                }
+                self.requestUnlock(recoveryUsed: true)
+                return
+            }
+
+            if ScreenLockPassword.verify(candidate) {
+                self.passwordBuffer = ""
+                DispatchQueue.main.async {
+                    self.lockModel.passwordLength = 0
+                    self.lockModel.errorMessage = nil
+                }
+                self.requestUnlock()
+            } else {
+                self.passwordBuffer = ""
+                DispatchQueue.main.async {
+                    self.lockModel.passwordLength = 0
+                    self.lockModel.errorMessage = "Incorrect password"
+                    NSHapticFeedbackManager.defaultPerformer.perform(
+                        .generic, performanceTime: .now)
+                }
             }
         }
     }
@@ -249,7 +420,7 @@ final class ScreenLockController: NSObject {
 
             let hostingView = NSHostingView(
                 rootView: ScreenLockView(
-                    holdModel: holdModel,
+                    lockModel: lockModel,
                     holdDuration: Self.holdToUnlockDuration))
             if #available(macOS 13.0, *) {
                 hostingView.sizingOptions = []
@@ -281,12 +452,18 @@ final class ScreenLockController: NSObject {
         windows.removeAll()
     }
 
-    /// Park the pointer on the hold ring in the middle of the main display.
-    /// Mouse movement is suppressed by the tap, so the pointer cannot wander
-    /// off to a hot corner or another app while the lock is up.
-    private func warpCursorToUnlockTarget() {
+    /// Park the pointer where it is useful: on the hold ring in the middle of
+    /// the main display, or out of the way when the lock asks for a password.
+    /// Mouse movement is suppressed by the tap either way.
+    private func warpCursorToUnlockTarget(passwordRequired: Bool) {
         let bounds = CGDisplayBounds(CGMainDisplayID())
-        CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY))
+        if passwordRequired {
+            // Bottom-center, not a corner: parking the pointer in a hot corner
+            // could trigger Mission Control / Quick Note while locked.
+            CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.maxY - 100))
+        } else {
+            CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY))
+        }
     }
 
     @objc private func screensDidChange(_ notification: Notification) {
@@ -294,7 +471,7 @@ final class ScreenLockController: NSObject {
         AppLogger.info("ScreenLock: display configuration changed, rebuilding the cover")
         showWindows()
         activateWindows()
-        warpCursorToUnlockTarget()
+        warpCursorToUnlockTarget(passwordRequired: lockModel.requiresPassword)
     }
 
     @objc private func systemUIWillTakeOver(_ notification: Notification) {
@@ -367,10 +544,12 @@ final class ScreenLockController: NSObject {
 
     // MARK: - Event tap
 
-    private func startInputTap() -> Bool {
+    private func startInputTap(passwordRequired: Bool) -> Bool {
         guard
             let tap = InputTap(
-                controller: self, eventMask: Self.blockedEventMask)
+                controller: self,
+                eventMask: Self.blockedEventMask,
+                passwordRequired: passwordRequired)
         else {
             AppLogger.error("ScreenLock: CGEvent.tapCreate failed")
             return false
@@ -462,6 +641,20 @@ final class ScreenLockController: NSObject {
             AccessibilityPermission.openSystemSettings()
         }
     }
+
+    private func presentRecoveryClearedNotice() {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "Screen Lock Password Cleared"
+        alert.informativeText = """
+            The recovery code was accepted and the screen was unlocked. Set a new
+            password in Settings › Screen Lock, or leave it empty to use the mouse-hold
+            and \u{2303}\u{2325}\u{2318}L unlock instead.
+            """
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
 }
 
 // MARK: - The event tap
@@ -472,6 +665,7 @@ final class ScreenLockController: NSObject {
 /// services it.
 private final class InputTap {
     private weak var controller: ScreenLockController?
+    private let passwordRequired: Bool
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private let stateLock = NSLock()
@@ -481,8 +675,13 @@ private final class InputTap {
     private var cancelled = false
     private var didStop = false
 
-    init?(controller: ScreenLockController, eventMask: CGEventMask) {
+    init?(
+        controller: ScreenLockController,
+        eventMask: CGEventMask,
+        passwordRequired: Bool
+    ) {
         self.controller = controller
+        self.passwordRequired = passwordRequired
         guard
             let port = CGEvent.tapCreate(
                 tap: .cghidEventTap,
@@ -603,7 +802,8 @@ private final class InputTap {
             }
         }
         guard let controller = controller else { return nil }
-        return controller.handleLockedEvent(type: type, event: event)
+        return controller.handleLockedEvent(
+            type: type, event: event, passwordRequired: passwordRequired)
     }
 }
 
@@ -625,12 +825,17 @@ private final class ScreenLockWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
-private final class ScreenLockHoldModel: ObservableObject {
+private final class ScreenLockModel: ObservableObject {
+    /// True when a lock password is configured; the hold gesture and the
+    /// unlock shortcut are disabled in that mode.
+    @Published var requiresPassword = false
+    @Published var passwordLength = 0
+    @Published var errorMessage: String?
     @Published var isHolding = false
 }
 
 private struct ScreenLockView: View {
-    @ObservedObject var holdModel: ScreenLockHoldModel
+    @ObservedObject var lockModel: ScreenLockModel
     let holdDuration: TimeInterval
 
     var body: some View {
@@ -647,39 +852,109 @@ private struct ScreenLockView: View {
             )
             .ignoresSafeArea()
 
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                VStack(spacing: 6) {
-                    Text(context.date, style: .time)
-                        .font(.system(size: 72, weight: .thin, design: .rounded))
-                    Text(context.date, style: .date)
-                        .font(.system(size: 17, weight: .regular))
-                        .opacity(0.7)
-                }
-                .foregroundColor(.white)
-                .offset(y: -150)
-            }
+            clock
+                .offset(y: lockModel.requiresPassword ? -210 : -150)
 
-            holdIndicator
-
-            VStack(spacing: 8) {
-                Text("Screen Locked")
-                    .font(.system(size: 20, weight: .semibold))
-                Text("Keyboard and mouse input is disabled. Apps keep running.")
-                    .font(.system(size: 12))
-                    .opacity(0.65)
-                Text(
-                    "Hold the left mouse button for \(Int(holdDuration)) seconds, then release, to unlock"
-                )
-                .font(.system(size: 12, weight: .medium))
-                Text("or press ⌃⌥⌘L")
-                    .font(.system(size: 12, design: .monospaced))
-                    .opacity(0.65)
+            if lockModel.requiresPassword {
+                passwordPrompt
+                passwordHint
+                    .offset(y: 160)
+            } else {
+                holdIndicator
+                holdHint
+                    .offset(y: 150)
             }
-            .multilineTextAlignment(.center)
-            .foregroundColor(.white)
-            .padding(.horizontal, 40)
-            .offset(y: 150)
         }
+    }
+
+    private var clock: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            VStack(spacing: 6) {
+                Text(context.date, style: .time)
+                    .font(.system(size: 72, weight: .thin, design: .rounded))
+                Text(context.date, style: .date)
+                    .font(.system(size: 17, weight: .regular))
+                    .opacity(0.7)
+            }
+            .foregroundColor(.white)
+        }
+    }
+
+    private var passwordPrompt: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 40, weight: .regular))
+            Text("Screen Locked")
+                .font(.system(size: 20, weight: .semibold))
+            Text("Enter your iMonitor lock password")
+                .font(.system(size: 12))
+                .opacity(0.65)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.white.opacity(0.08))
+                if lockModel.passwordLength == 0 {
+                    Text("Password")
+                        .font(.system(size: 13))
+                        .foregroundColor(.white.opacity(0.3))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                } else {
+                    HStack(spacing: 6) {
+                        ForEach(0..<min(lockModel.passwordLength, 16), id: \.self) { _ in
+                            Circle()
+                                .fill(Color.white.opacity(0.9))
+                                .frame(width: 7, height: 7)
+                        }
+                        if lockModel.passwordLength > 16 {
+                            Text("…")
+                                .font(.system(size: 13))
+                                .foregroundColor(.white.opacity(0.6))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                }
+            }
+            .frame(width: 260, height: 44)
+
+            Text(lockModel.errorMessage ?? " ")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.red.opacity(0.9))
+                .opacity(lockModel.errorMessage == nil ? 0 : 1)
+
+            Text("Press Return to unlock")
+                .font(.system(size: 12))
+                .opacity(0.65)
+        }
+        .foregroundColor(.white)
+        .padding(.horizontal, 40)
+    }
+
+    private var passwordHint: some View {
+        Text("Forgot it? Use the recovery code, then press Return.")
+            .font(.system(size: 10))
+            .foregroundColor(.white.opacity(0.4))
+    }
+
+    private var holdHint: some View {
+        VStack(spacing: 8) {
+            Text("Screen Locked")
+                .font(.system(size: 20, weight: .semibold))
+            Text("Keyboard and mouse input is disabled. Apps keep running.")
+                .font(.system(size: 12))
+                .opacity(0.65)
+            Text(
+                "Hold the left mouse button for \(Int(holdDuration)) seconds, then release, to unlock"
+            )
+            .font(.system(size: 12, weight: .medium))
+            Text("or press ⌃⌥⌘L")
+                .font(.system(size: 12, design: .monospaced))
+                .opacity(0.65)
+        }
+        .multilineTextAlignment(.center)
+        .foregroundColor(.white)
+        .padding(.horizontal, 40)
     }
 
     private var holdIndicator: some View {
@@ -687,16 +962,16 @@ private struct ScreenLockView: View {
             Circle()
                 .stroke(Color.white.opacity(0.15), lineWidth: 4)
             Circle()
-                .trim(from: 0, to: holdModel.isHolding ? 1 : 0)
+                .trim(from: 0, to: lockModel.isHolding ? 1 : 0)
                 .stroke(
                     Color.white.opacity(0.9),
                     style: StrokeStyle(lineWidth: 4, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
                 .animation(
-                    holdModel.isHolding
+                    lockModel.isHolding
                         ? .linear(duration: holdDuration) : .easeOut(duration: 0.15),
-                    value: holdModel.isHolding
+                    value: lockModel.isHolding
                 )
             Image(systemName: "lock.fill")
                 .font(.system(size: 40, weight: .regular))

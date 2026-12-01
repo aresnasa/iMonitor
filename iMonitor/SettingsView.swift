@@ -214,6 +214,9 @@ struct ProcessColumnSettingsView: View {
 /// the grant state is surfaced right where the button lives.
 struct ScreenLockSettingsView: View {
     @State private var accessibilityGranted = AccessibilityPermission.isGranted
+    @State private var newPassword = ""
+    @State private var passwordIsSet = ScreenLockPassword.isSet
+    @State private var passwordError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -258,9 +261,54 @@ struct ScreenLockSettingsView: View {
             Text(
                 "Covers every display and blocks keyboard and mouse input without "
                     + "locking macOS. Background apps keep running and idle sleep is suppressed "
-                    + "until you unlock. Hold the left mouse button for "
-                    + "\(Int(ScreenLockController.holdToUnlockDuration)) seconds, then release, "
-                    + "or press \u{2303}\u{2325}\u{2318}L to unlock."
+                    + "until you unlock."
+            )
+            .font(.system(size: 9))
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            HStack(spacing: 6) {
+                SecureField("New lock password", text: $newPassword)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+                    .onSubmit(savePassword)
+                Button(passwordIsSet ? "Change" : "Set", action: savePassword)
+                    .controlSize(.small)
+                    .disabled(newPassword.isEmpty)
+                if passwordIsSet {
+                    Button("Clear", action: clearPassword)
+                        .controlSize(.small)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 4) {
+                Image(systemName: passwordIsSet ? "key.fill" : "key")
+                    .font(.system(size: 9))
+                    .padding(.top, 1)
+                Text(
+                    passwordIsSet
+                        ? "Password set: unlocking requires it; the mouse-hold gesture and "
+                            + "\u{2303}\u{2325}\u{2318}L are disabled."
+                        : "No password: unlocking uses the mouse-hold gesture or "
+                            + "\u{2303}\u{2325}\u{2318}L."
+                )
+                .font(.system(size: 9))
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let passwordError = passwordError {
+                Text(passwordError)
+                    .font(.system(size: 9))
+                    .foregroundColor(.red.opacity(0.85))
+            }
+
+            Text(
+                "Use 1\u{2013}64 printable ASCII characters. If the password is forgotten, "
+                    + "type the recovery code \(ScreenLockPassword.recoveryCode) at the lock "
+                    + "screen and press Return: the password is cleared and the screen unlocks."
             )
             .font(.system(size: 9))
             .foregroundColor(.secondary)
@@ -272,6 +320,29 @@ struct ScreenLockSettingsView: View {
         ) { _ in
             accessibilityGranted = AccessibilityPermission.isGranted
         }
+        .onReceive(
+            NotificationCenter.default.publisher(for: ScreenLockPassword.changedNotification)
+        ) { _ in
+            passwordIsSet = ScreenLockPassword.isSet
+        }
+    }
+
+    private func savePassword() {
+        guard !newPassword.isEmpty else { return }
+        if ScreenLockPassword.set(newPassword) {
+            passwordIsSet = true
+            newPassword = ""
+            passwordError = nil
+        } else {
+            passwordError = "Use 1\u{2013}64 printable ASCII characters."
+        }
+    }
+
+    private func clearPassword() {
+        ScreenLockPassword.clear()
+        passwordIsSet = false
+        newPassword = ""
+        passwordError = nil
     }
 }
 
