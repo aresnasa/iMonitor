@@ -138,6 +138,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // The Settings shortcut recorder owns every key while it is
+            // capturing a chord, including the panel-toggle shortcut.
+            if ScreenLockShortcut.isRecording { return event }
             if self?.handleScreenLockShortcut(event) == true { return nil }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if flags == [.command, .shift] && event.charactersIgnoringModifiers == "m" {
@@ -502,13 +505,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.autoenablesItems = false
 
         // Screen lock. Shown here and on the Hidden Bar arrow's menu; the
-        // shortcut is also handled globally by the key monitors, so it works
-        // while another app is frontmost.
+        // configured shortcut is also handled globally by the key monitors, so
+        // it works while another app is frontmost.
+        let shortcut = ScreenLockShortcut.current
+        let lockTitle =
+            shortcut.menuKeyEquivalent.isEmpty
+            ? "Lock Screen (\(shortcut.displayString))" : "Lock Screen"
         let lockItem = NSMenuItem(
-            title: "Lock Screen",
+            title: lockTitle,
             action: #selector(lockScreenFromMenu(_:)),
-            keyEquivalent: "l")
-        lockItem.keyEquivalentModifierMask = [.control, .option, .command]
+            keyEquivalent: shortcut.menuKeyEquivalent)
+        if !shortcut.menuKeyEquivalent.isEmpty {
+            lockItem.keyEquivalentModifierMask = shortcut.modifiers
+        }
         lockItem.target = self
         menu.addItem(lockItem)
 
@@ -647,20 +656,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// ⌃⌥⌘L toggles the screen lock. While locked, the lock's event tap normally
-    /// consumes this chord before it reaches these monitors; they stay in place
-    /// as a fallback if the tap is unavailable or macOS disabled it.
+    /// The configured lock shortcut (default ⌃⌥⌘L) starts the screen lock.
+    /// While locked it is consumed but does not unlock: the lock-screen password
+    /// is the only way out.
     private func handleScreenLockShortcut(_ event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection([
-            .control, .option, .command, .shift,
-        ])
-        guard flags == [.control, .option, .command],
-            event.keyCode == 37  // kVK_ANSI_L, the same physical key the tap checks
-        else { return false }
+        // While the Settings recorder is capturing a new chord, let the event
+        // reach its local monitor instead of treating it as a lock request.
+        if ScreenLockShortcut.isRecording { return false }
+        guard ScreenLockShortcut.current.matches(event) else { return false }
 
         if screenLockController.isLocked {
-            // The lock-screen password is the only unlock path; consume the
-            // chord instead of using it as a shortcut.
             return true
         }
 

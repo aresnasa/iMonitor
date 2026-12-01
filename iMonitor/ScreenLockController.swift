@@ -211,7 +211,12 @@ final class ScreenLockController: NSObject {
             // the missing keystrokes would make it unusable.
             clearPasswordEntry()
         case .keyDown:
-            handlePasswordKey(event)
+            // The lock shortcut starts the lock while unlocked; while locked it
+            // must not be typed into the password field. This matters for
+            // user-recorded chords containing Option without Command/Control.
+            if !ScreenLockShortcut.current.matches(cgEvent: event) {
+                handlePasswordKey(event)
+            }
         default:
             break
         }

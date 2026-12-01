@@ -12,6 +12,7 @@
 		095887D81F1E31D1970ED745 /* IpEntity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 767700A10FED351DFF6EF2A1 /* IpEntity.swift */; };
 		0BB90F1AFF832A2DA6C8C971 /* AccessibilityMenuBarInventory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3352F5320BB27230F5CD9AA6 /* AccessibilityMenuBarInventory.swift */; };
 		0CDE3DA617D30DB97DAE3C8C /* ProcessGPUSampler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5002ACAE5BD6353E7CFA2D4B /* ProcessGPUSampler.swift */; };
+		16211394AA7F2042F7AE5BC8 /* ScreenLockShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = 853CDB1CDC7C6CA1DC983381 /* ScreenLockShortcut.swift */; };
 		1632E3241F51BF95B3DD7BB2 /* PermissionOnboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4278522D2BDDD523CFAC62F9 /* PermissionOnboarding.swift */; };
 		17CFD01612513DE057781C5D /* ExpandCollapseAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = C35D9B493ACB68631336B3EA /* ExpandCollapseAction.swift */; };
 		1DBBBDEB950EEF3BF5E11B64 /* MenuBarManagerCompatibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF35BAD559567FD9102968B8 /* MenuBarManagerCompatibility.swift */; };
@@ -95,6 +96,7 @@
 		7F06DEA764E3B609D24E6B71 /* NotchOverflow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotchOverflow.swift; sourceTree = "<group>"; };
 		83FA3B8B5C5EB19EA3DCAC68 /* NativeVisibilityEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeVisibilityEngine.swift; sourceTree = "<group>"; };
 		84EFC1D42659D5C8F8F609CA /* AppLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLogger.swift; sourceTree = "<group>"; };
+		853CDB1CDC7C6CA1DC983381 /* ScreenLockShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenLockShortcut.swift; sourceTree = "<group>"; };
 		891220288F0BA48E7EAB8BB5 /* ScreenLockPasswordEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenLockPasswordEditor.swift; sourceTree = "<group>"; };
 		8B588EA33C2E793496B1D147 /* SystemItemClickForwarder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemItemClickForwarder.swift; sourceTree = "<group>"; };
 		8D93416FD87367FD9E3DC73A /* OverflowRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverflowRowView.swift; sourceTree = "<group>"; };
@@ -175,6 +177,7 @@
 				A60675CCF96353428E11B149 /* ScreenLockController.swift */,
 				0D0F86246B528FEC6FE485AC /* ScreenLockPassword.swift */,
 				891220288F0BA48E7EAB8BB5 /* ScreenLockPasswordEditor.swift */,
+				853CDB1CDC7C6CA1DC983381 /* ScreenLockShortcut.swift */,
 				C6000C2555780235B42C5B3B /* SettingsView.swift */,
 				B892AD57B6F0C2E9D9B2229E /* StatusBarIconView.swift */,
 				D9D6E8E44BE44F7490A7572D /* StatusBarView.swift */,
@@ -363,6 +366,7 @@
 				DDAD386FB5D94153E942B41A /* ScreenLockController.swift in Sources */,
 				C560068B4DB0710A3CDD8D70 /* ScreenLockPassword.swift in Sources */,
 				64FE5BD1892FC80DE5DFB470 /* ScreenLockPasswordEditor.swift in Sources */,
+				16211394AA7F2042F7AE5BC8 /* ScreenLockShortcut.swift in Sources */,
 				B9F6ABE95D9CDEEDA5DDBE37 /* SettingsView.swift in Sources */,
 				3409204EA75E445FC012EBBE /* StatusBarIconView.swift in Sources */,
 				C96D2943FBC8611CA2BF75C6 /* StatusBarView.swift in Sources */,
@@ -406,7 +410,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 0.5.21;
+				MARKETING_VERSION = 0.5.22;
 				OTHER_CFLAGS = (
 					"$(inherited)",
 					"-fobjc-arc",
@@ -565,7 +569,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 0.5.21;
+				MARKETING_VERSION = 0.5.22;
 				OTHER_CFLAGS = (
 					"$(inherited)",
 					"-fobjc-arc",

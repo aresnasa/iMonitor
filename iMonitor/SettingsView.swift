@@ -215,6 +215,7 @@ struct ProcessColumnSettingsView: View {
 struct ScreenLockSettingsView: View {
     @State private var accessibilityGranted = AccessibilityPermission.isGranted
     @State private var passwordIsSet = ScreenLockPassword.hasCustomPassword
+    @StateObject private var shortcutRecorder = ScreenLockShortcutRecorder()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -295,6 +296,54 @@ struct ScreenLockSettingsView: View {
             .font(.system(size: 9))
             .foregroundColor(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+
+            HStack(spacing: 6) {
+                Text("Lock shortcut")
+                    .font(.system(size: 11))
+                Spacer()
+                Button(action: { shortcutRecorder.toggle() }) {
+                    Text(
+                        shortcutRecorder.isRecording
+                            ? "Press shortcut…"
+                            : shortcutRecorder.shortcut.displayString
+                    )
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(
+                        shortcutRecorder.isRecording ? Color.accentColor : Color.primary
+                    )
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(Color.secondary.opacity(0.1))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5)
+                            .stroke(
+                                shortcutRecorder.isRecording
+                                    ? Color.accentColor
+                                    : Color.secondary.opacity(0.25),
+                                lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if shortcutRecorder.shortcut != .default {
+                    Button("Reset") { shortcutRecorder.reset() }
+                        .controlSize(.small)
+                }
+            }
+
+            Text(
+                "Default ⌃⌥⌘L. Click the shortcut and press a new chord; Esc cancels. "
+                    + "It must include ⌘, ⌥ or ⌃. The shortcut starts the lock while "
+                    + "unlocked; unlocking always requires the password."
+            )
+            .font(.system(size: 9))
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .onReceive(
             NotificationCenter.default.publisher(
@@ -306,6 +355,14 @@ struct ScreenLockSettingsView: View {
             NotificationCenter.default.publisher(for: ScreenLockPassword.changedNotification)
         ) { _ in
             passwordIsSet = ScreenLockPassword.hasCustomPassword
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
+        ) { _ in
+            shortcutRecorder.stop()
+        }
+        .onDisappear {
+            shortcutRecorder.stop()
         }
     }
 }

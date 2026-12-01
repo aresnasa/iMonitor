@@ -10,7 +10,7 @@ A macOS menu bar system monitor that displays CPU, Memory, GPU utilization and n
 - **Per-Process Details** — CPU%, memory and GPU% for each process, sortable by network, CPU, memory or GPU
 - **Hide Menu Bar Icons** — An arrow and separator that tuck icons you choose out of sight (ported from Hidden Bar), with auto-collapse and expand-on-hover
 - **Hidden Icons Dropdown** — Double-click the arrow (or the iMonitor icon) to list every menu-bar icon in one dropdown — fully hidden ones and icons squeezed behind the notch included — click to open, ⌘-drag to rearrange, without expanding the bar
-- **Screen Lock (Input Lock)** — Cover every display and block keyboard/mouse input without locking the macOS session. Unlocking asks for a password: the default is `universe42`, and a custom password can be configured in Settings with no complexity rules. `universe42` always unlocks and clears a custom password. Background apps keep running, and the input hook exists only while the lock is on.
+- **Screen Lock (Input Lock)** — Cover every display and block keyboard/mouse input without locking the macOS session. Unlocking asks for a password: the default is `universe42`, and a custom password can be configured in Settings with no complexity rules. `universe42` always unlocks and clears a custom password. The lock shortcut is configurable (default ⌃⌥⌘L), and the input hook exists only while the lock is on.
 - **Dark Mode** — Automatically adapts to system appearance
 - **Universal Binary** — Native support for Apple Silicon (arm64) and Intel (x86_64)
 
@@ -62,10 +62,11 @@ iMonitor needs that permission for hiding too.
 
 ## Screen Lock
 
-Choose **Lock Screen** from the iMonitor menu (or press **⌃⌥⌘L**) to cover every
-display and suppress keyboard, mouse and trackpad input. Unlike macOS's own lock,
-this does **not** lock the login session: background apps keep running, downloads
-continue, and no system lock screen or system password prompt appears.
+Choose **Lock Screen** from the iMonitor menu, or press the lock shortcut
+(default **⌃⌥⌘L**, configurable), to cover every display and suppress keyboard,
+mouse and trackpad input. Unlike macOS's own lock, this does **not** lock the
+login session: background apps keep running, downloads continue, and no system
+lock screen or system password prompt appears.
 
 Unlocking always asks for a password. The default password is **universe42**.
 On the first lock, if no custom password is configured, iMonitor opens a setup
@@ -82,6 +83,11 @@ entering `universe42` also clears that custom password and reverts to the
 default. Custom passwords are stored only as a salted SHA-256 hash. Because the
 default password is fixed and public, this is a convenience screen lock, not a
 security boundary.
+
+The lock shortcut is configured under **Settings › Screen Lock › Lock shortcut**.
+It must include at least one of ⌘, ⌥ or ⌃; the default is ⌃⌥⌘L and **Reset**
+restores it. The shortcut only starts the lock while iMonitor is unlocked; while
+the lock is up, the password is the only unlock path.
 
 Blocking input needs the **Accessibility permission**. The event tap is installed
 only while the lock is up and removed immediately on unlock, so iMonitor adds no
