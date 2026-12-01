@@ -175,7 +175,8 @@ final class ScreenLockController: NSObject {
         activateWindows()
         parkCursor(touchIDAvailable: lockModel.touchIDAvailable)
         keepDisplayAwake(true)
-        AppLogger.info("ScreenLock: locked (displays=\(windows.count))")
+        AppLogger.info(
+            "ScreenLock: locked (displays=\(windows.count), touchID=\(lockModel.touchIDAvailable))")
     }
 
     func unlock(restoreUserContext: Bool = true) {
@@ -239,15 +240,18 @@ final class ScreenLockController: NSObject {
 
     private func authenticateWithTouchID() {
         guard isLocked else { return }
+        AppLogger.info("ScreenLock: Touch ID prompt requested")
         lockModel.touchIDMessage = "Waiting for Touch ID…"
         touchIDAuthenticator.authenticate { [weak self] result in
             // The authenticator calls back on the main queue.
             guard let self = self, self.isLocked else { return }
             switch result {
             case .success:
+                AppLogger.info("ScreenLock: Touch ID authenticated")
                 self.lockModel.touchIDMessage = nil
                 self.requestUnlock()
             case .failure(let message):
+                AppLogger.warn("ScreenLock: Touch ID failed: \(message)")
                 self.lockModel.touchIDMessage = message
             }
         }
@@ -526,6 +530,18 @@ final class ScreenLockController: NSObject {
 
         let bundleID = app.bundleIdentifier ?? ""
         let executable = app.executableURL?.lastPathComponent ?? ""
+
+        // The Touch ID prompt is hosted by coreautha. Reclaiming activation (or
+        // releasing the lock) while it is up dismisses the prompt before the
+        // user can touch the sensor, so leave it in front during evaluation.
+        if touchIDAuthenticator.isAuthenticating,
+            Self.biometricUIBundleIdentifiers.contains(bundleID)
+                || Self.biometricUIExecutables.contains(executable)
+        {
+            AppLogger.info("ScreenLock: leaving the Touch ID prompt in front")
+            return
+        }
+
         if Self.systemUIBundleIdentifiers.contains(bundleID)
             || Self.systemUIExecutables.contains(executable)
         {
@@ -544,6 +560,17 @@ final class ScreenLockController: NSObject {
             "ScreenLock: re-activating the lock over \(app.localizedName ?? "another app")")
         activateWindows()
     }
+
+    /// The biometric prompt process. It is deliberately separate from the
+    /// system UI list below: that list releases the lock, which must not happen
+    /// when our own Touch ID prompt appears.
+    private static let biometricUIBundleIdentifiers: Set<String> = [
+        "com.apple.LocalAuthentication.UIAgent"
+    ]
+
+    private static let biometricUIExecutables: Set<String> = [
+        "coreautha"
+    ]
 
     private static let systemUIBundleIdentifiers: Set<String> = [
         "com.apple.loginwindow",

@@ -20,6 +20,11 @@ final class ScreenLockTouchIDAuthenticator {
     /// Invalidates completions from a cancelled or superseded evaluation.
     private var generation = 0
 
+    /// True from the moment the system prompt is requested until it is
+    /// dismissed. The lock controller must not reclaim activation from the
+    /// prompt's process while this is set: doing so cancels the evaluation.
+    private(set) var isAuthenticating = false
+
     /// Whether this Mac can currently offer Touch ID (sensor present, enrolled,
     /// not locked out).
     static var isAvailable: Bool {
@@ -50,6 +55,7 @@ final class ScreenLockTouchIDAuthenticator {
         generation += 1
         let currentGeneration = generation
         self.context = context
+        isAuthenticating = true
 
         context.evaluatePolicy(
             .deviceOwnerAuthenticationWithBiometrics,
@@ -58,6 +64,7 @@ final class ScreenLockTouchIDAuthenticator {
             DispatchQueue.main.async {
                 guard let self = self, currentGeneration == self.generation else { return }
                 self.context = nil
+                self.isAuthenticating = false
                 if success {
                     completion(.success)
                 } else {
@@ -72,6 +79,7 @@ final class ScreenLockTouchIDAuthenticator {
         generation += 1
         context?.invalidate()
         context = nil
+        isAuthenticating = false
     }
 
     private static func message(for error: Error?) -> String {
