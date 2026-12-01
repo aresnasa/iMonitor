@@ -10,7 +10,7 @@ A macOS menu bar system monitor that displays CPU, Memory, GPU utilization and n
 - **Per-Process Details** — CPU%, memory and GPU% for each process, sortable by network, CPU, memory or GPU
 - **Hide Menu Bar Icons** — An arrow and separator that tuck icons you choose out of sight (ported from Hidden Bar), with auto-collapse and expand-on-hover
 - **Hidden Icons Dropdown** — Double-click the arrow (or the iMonitor icon) to list every menu-bar icon in one dropdown — fully hidden ones and icons squeezed behind the notch included — click to open, ⌘-drag to rearrange, without expanding the bar
-- **Screen Lock (Input Lock)** — Cover every display and block keyboard/mouse input without locking the macOS session. Unlocking asks for a password: the default is `universe42`, and a custom password can be configured in Settings with no complexity rules. `universe42` always unlocks and clears a custom password. The lock shortcut is configurable (default ⌃⌥⌘L), and the input hook exists only while the lock is on.
+- **Screen Lock (Input Lock)** — Cover every display and block keyboard/mouse input without locking the macOS session. Unlock with a password or, on Touch ID Macs, the fingerprint sensor. The password defaults to `universe42` and can be customized in Settings with no complexity rules; `universe42` always unlocks and clears a custom password. The lock shortcut is configurable (default ⌃⌥⌘L), and the input hook exists only while the lock is on.
 - **Dark Mode** — Automatically adapts to system appearance
 - **Universal Binary** — Native support for Apple Silicon (arm64) and Intel (x86_64)
 
@@ -68,15 +68,18 @@ mouse and trackpad input. Unlike macOS's own lock, this does **not** lock the
 login session: background apps keep running, downloads continue, and no system
 lock screen or system password prompt appears.
 
-Unlocking always asks for a password. The default password is **universe42**.
-On the first lock, if no custom password is configured, iMonitor opens a setup
-panel: set a custom password or continue with the default. The same panel is
-available later under **Settings › Screen Lock** with **Set Password…** /
-**Change Password…**; changing asks for the current password (the custom one or
-`universe42`). There are no length or character rules. The lock captures raw key
-events, so use characters your keyboard produces without IME composition. While
-the lock is on, the keyboard is used only to type the password, and mouse input
-is fully suppressed.
+Unlocking always accepts a password; on Macs where Touch ID is available, the
+lock screen also shows a fingerprint button. Click it and touch the sensor to
+unlock. The password remains available when Touch ID is unavailable, fails, or
+is dismissed. The default password is **universe42**. On the first lock, if no
+custom password is configured, iMonitor opens a setup panel: set a custom
+password or continue with the default. The same panel is available later under
+**Settings › Screen Lock** with **Set Password…** / **Change Password…**;
+changing asks for the current password (the custom one or `universe42`). There
+are no length or character rules. The lock captures raw key events, so use
+characters your keyboard produces without IME composition. While the lock is on,
+the keyboard is used only to type the password, and mouse input is limited to
+the lock screen's Touch ID button.
 
 The default password **universe42** always unlocks. If a custom password is set,
 entering `universe42` also clears that custom password and reverts to the
@@ -87,7 +90,7 @@ security boundary.
 The lock shortcut is configured under **Settings › Screen Lock › Lock shortcut**.
 It must include at least one of ⌘, ⌥ or ⌃; the default is ⌃⌥⌘L and **Reset**
 restores it. The shortcut only starts the lock while iMonitor is unlocked; while
-the lock is up, the password is the only unlock path.
+the lock is up, use the password or Touch ID to unlock.
 
 Blocking input needs the **Accessibility permission**. The event tap is installed
 only while the lock is up and removed immediately on unlock, so iMonitor adds no

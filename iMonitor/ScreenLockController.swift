@@ -36,6 +36,7 @@ final class ScreenLockController: NSObject {
     private var workspaceObserver: NSObjectProtocol?
     private var isPresentingAlert = false
     private var passwordEditorController: ScreenLockPasswordEditorController?
+    private let touchIDAuthenticator = ScreenLockTouchIDAuthenticator()
 
     private override init() {
         super.init()
@@ -156,6 +157,9 @@ final class ScreenLockController: NSObject {
         isLocked = true
         lockModel.passwordLength = 0
         lockModel.errorMessage = nil
+        lockModel.touchIDAvailable = ScreenLockTouchIDAuthenticator.isAvailable
+        lockModel.touchIDMessage = nil
+        touchIDAuthenticator.cancel()
         passwordQueue.sync { self.passwordBuffer = "" }
         appBeforeLock = NSWorkspace.shared.frontmostApplication.flatMap {
             $0.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : $0
@@ -169,7 +173,7 @@ final class ScreenLockController: NSObject {
             return
         }
         activateWindows()
-        parkCursor()
+        parkCursor(touchIDAvailable: lockModel.touchIDAvailable)
         keepDisplayAwake(true)
         AppLogger.info("ScreenLock: locked (displays=\(windows.count))")
     }
@@ -181,8 +185,10 @@ final class ScreenLockController: NSObject {
         // Restore input first: the cover windows should not disappear while the
         // underlying app still cannot receive events.
         stopInputTap()
+        touchIDAuthenticator.cancel()
         lockModel.passwordLength = 0
         lockModel.errorMessage = nil
+        lockModel.touchIDMessage = nil
         passwordQueue.sync { self.passwordBuffer = "" }
         closeWindows()
         keepDisplayAwake(false)
@@ -217,10 +223,44 @@ final class ScreenLockController: NSObject {
             if !ScreenLockShortcut.current.matches(cgEvent: event) {
                 handlePasswordKey(event)
             }
+        case .leftMouseDown, .leftMouseUp:
+            // The pointer is parked on the Touch ID button at the center of the
+            // main display. Only left clicks are allowed through, and only the
+            // lock cover is above every other window, so this cannot operate
+            // the apps underneath.
+            return Unmanaged.passUnretained(event)
         default:
             break
         }
         return nil
+    }
+
+    // MARK: - Touch ID
+
+    private func authenticateWithTouchID() {
+        guard isLocked else { return }
+        lockModel.touchIDMessage = "Waiting for Touch ID…"
+        touchIDAuthenticator.authenticate { [weak self] result in
+            // The authenticator calls back on the main queue.
+            guard let self = self, self.isLocked else { return }
+            switch result {
+            case .success:
+                self.lockModel.touchIDMessage = nil
+                self.requestUnlock()
+            case .failure(let message):
+                self.lockModel.touchIDMessage = message
+            }
+        }
+    }
+
+    /// Starting to type a password cancels a visible Touch ID prompt so the
+    /// password field is never trapped behind the system dialog.
+    private func cancelTouchIDForPasswordEntry() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.isLocked else { return }
+            self.touchIDAuthenticator.cancel()
+            self.lockModel.touchIDMessage = nil
+        }
     }
 
     /// The screen-lock password always accepts the built-in default. If a
@@ -245,6 +285,10 @@ final class ScreenLockController: NSObject {
     /// required. All keyboard events are still swallowed for the rest of the
     /// system; only the password state machine below sees them.
     private func handlePasswordKey(_ event: CGEvent) {
+        // A key-down means the user chose the password path; dismiss an active
+        // Touch ID prompt. Key repeats are also harmless here.
+        cancelTouchIDForPasswordEntry()
+
         // Key repeats would append the same character over and over.
         if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return }
 
@@ -390,7 +434,9 @@ final class ScreenLockController: NSObject {
             window.appearance = NSAppearance(named: .darkAqua)
 
             let hostingView = NSHostingView(
-                rootView: ScreenLockView(lockModel: lockModel))
+                rootView: ScreenLockView(
+                    lockModel: lockModel,
+                    onTouchID: { [weak self] in self?.authenticateWithTouchID() }))
             if #available(macOS 13.0, *) {
                 hostingView.sizingOptions = []
             }
@@ -421,12 +467,17 @@ final class ScreenLockController: NSObject {
         windows.removeAll()
     }
 
-    /// Park the pointer at the bottom-center of the main display. Mouse events
-    /// are suppressed, so it cannot move; bottom-center is not a hot corner, so
-    /// parking it there cannot trigger Mission Control / Quick Note.
-    private func parkCursor() {
+    /// Park the pointer on the Touch ID button at the center of the main display
+    /// when it is available; otherwise keep it at the bottom-center, away from
+    /// hot corners. Mouse movement stays suppressed, so the pointer cannot
+    /// wander; only left clicks are passed through to the lock cover.
+    private func parkCursor(touchIDAvailable: Bool) {
         let bounds = CGDisplayBounds(CGMainDisplayID())
-        CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.maxY - 100))
+        if touchIDAvailable {
+            CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY))
+        } else {
+            CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.maxY - 100))
+        }
     }
 
     @objc private func screensDidChange(_ notification: Notification) {
@@ -434,7 +485,7 @@ final class ScreenLockController: NSObject {
         AppLogger.info("ScreenLock: display configuration changed, rebuilding the cover")
         showWindows()
         activateWindows()
-        parkCursor()
+        parkCursor(touchIDAvailable: lockModel.touchIDAvailable)
     }
 
     @objc private func systemUIWillTakeOver(_ notification: Notification) {
@@ -786,10 +837,13 @@ private final class ScreenLockWindow: NSWindow {
 private final class ScreenLockModel: ObservableObject {
     @Published var passwordLength = 0
     @Published var errorMessage: String?
+    @Published var touchIDAvailable = false
+    @Published var touchIDMessage: String?
 }
 
 private struct ScreenLockView: View {
     @ObservedObject var lockModel: ScreenLockModel
+    let onTouchID: () -> Void
 
     var body: some View {
         ZStack {
@@ -806,9 +860,24 @@ private struct ScreenLockView: View {
             .ignoresSafeArea()
 
             clock
-                .offset(y: -210)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.top, 24)
 
             passwordPrompt
+                .offset(y: lockModel.touchIDAvailable ? -150 : 0)
+
+            if lockModel.touchIDAvailable {
+                touchIDButton
+                if let message = lockModel.touchIDMessage {
+                    Text(message)
+                        .font(.system(size: 10))
+                        .foregroundColor(.orange.opacity(0.9))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 40)
+                        .offset(y: 82)
+                }
+            }
+
             passwordHint
                 .offset(y: 160)
         }
@@ -818,9 +887,9 @@ private struct ScreenLockView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(spacing: 6) {
                 Text(context.date, style: .time)
-                    .font(.system(size: 72, weight: .thin, design: .rounded))
+                    .font(.system(size: 56, weight: .thin, design: .rounded))
                 Text(context.date, style: .date)
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.system(size: 15, weight: .regular))
                     .opacity(0.7)
             }
             .foregroundColor(.white)
@@ -829,13 +898,21 @@ private struct ScreenLockView: View {
 
     private var passwordPrompt: some View {
         VStack(spacing: 14) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: 40, weight: .regular))
+            // With Touch ID the fingerprint button is the central icon; the
+            // lock icon would make the prompt tall enough to collide with it.
+            if !lockModel.touchIDAvailable {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 40, weight: .regular))
+            }
             Text("Screen Locked")
                 .font(.system(size: 20, weight: .semibold))
-            Text("Enter your iMonitor lock password")
-                .font(.system(size: 12))
-                .opacity(0.65)
+            Text(
+                lockModel.touchIDAvailable
+                    ? "Touch ID or type your password"
+                    : "Enter your iMonitor lock password"
+            )
+            .font(.system(size: 12))
+            .opacity(0.65)
 
             ZStack {
                 RoundedRectangle(cornerRadius: 10)
@@ -876,6 +953,22 @@ private struct ScreenLockView: View {
         }
         .foregroundColor(.white)
         .padding(.horizontal, 40)
+    }
+
+    private var touchIDButton: some View {
+        Button(action: onTouchID) {
+            VStack(spacing: 6) {
+                Image(systemName: "touchid")
+                    .font(.system(size: 44, weight: .light))
+                Text("Use Touch ID")
+                    .font(.system(size: 10, weight: .medium))
+            }
+            .foregroundColor(.white)
+            .frame(width: 112, height: 112)
+            .background(Circle().fill(Color.white.opacity(0.08)))
+            .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private var passwordHint: some View {
