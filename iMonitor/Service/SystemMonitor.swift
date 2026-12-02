@@ -32,8 +32,8 @@ final class SystemMonitor {
 
         // Take initial samples for baseline
         _ = sampleCPU()
-        _ = sampleProcesses()
         processGPUSampler.resetBaseline()
+        _ = sampleProcesses()
 
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + .seconds(interval), repeating: .seconds(interval))
@@ -52,8 +52,7 @@ final class SystemMonitor {
     private func sample() {
         let cpu = sampleCPU()
         let (memUsed, memTotal) = sampleMemory()
-        let gpu = sampleGPU()
-        let processes = sampleProcesses()
+        let (processes, gpu) = sampleProcesses()
 
         let metrics = SystemMetrics(
             cpuUsage: cpu,
@@ -152,7 +151,11 @@ final class SystemMonitor {
 
     // MARK: - GPU
 
-    private func sampleGPU() -> Double {
+    /// Instantaneous accelerator utilization, used only where the per-client
+    /// GPU counters are unavailable (e.g. Intel Macs). On Apple Silicon the
+    /// property often samples 0 between short GPU bursts, which is why the
+    /// interval-based sum in `sampleProcesses` is preferred.
+    private func instantaneousDeviceUtilization() -> Double? {
         // Apple Silicon exposes live GPU utilization on the IOAccelerator node
         // (e.g. AGXAcceleratorG17X) under PerformanceStatistics ->
         // "Device Utilization %". The IOGPUDevice class does not exist on
@@ -163,7 +166,7 @@ final class SystemMonitor {
                 return utilization
             }
         }
-        return 0
+        return nil
     }
 
     /// Max "Device Utilization %" across all nodes of the given IORegistry
@@ -199,13 +202,26 @@ final class SystemMonitor {
 
     // MARK: - Per-Process CPU, GPU & Memory (delta-based CPU% and GPU%)
 
-    private func sampleProcesses() -> [ProcessResourceInfo] {
+    /// Returns the process rows plus the interval GPU utilization.
+    ///
+    /// GPU utilization is the total growth of every client's accumulated GPU
+    /// time over the interval — the same counters behind the per-process GPU
+    /// column. Unlike the accelerator's instantaneous "Device Utilization %",
+    /// this captures short bursts and does not drop to 0 between them, so the
+    /// overview matches the GPU work the list is reporting. The instantaneous
+    /// value is only a fallback for systems without per-client counters.
+    private func sampleProcesses() -> (processes: [ProcessResourceInfo], gpuUsage: Double) {
         let processGPU = processGPUSampler.sample()
+        let gpuUsage =
+            processGPU.isEmpty
+            ? (instantaneousDeviceUtilization() ?? 0)
+            : min(1, processGPU.values.reduce(0, +))
+
         let bufSize = 4096
         var pids = [pid_t](repeating: 0, count: bufSize)
         let result = proc_listpids(
             UInt32(PROC_ALL_PIDS), 0, &pids, Int32(bufSize * MemoryLayout<pid_t>.size))
-        guard result > 0 else { return [] }
+        guard result > 0 else { return ([], gpuUsage) }
 
         let count = Int(result) / MemoryLayout<pid_t>.size
         let now = ProcessInfo.processInfo.systemUptime
@@ -247,7 +263,7 @@ final class SystemMonitor {
         }
 
         prevProcessCpu = currentCpu
-        return results
+        return (results, gpuUsage)
     }
 
     private func getProcessName(pid: pid_t) -> String {
