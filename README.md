@@ -109,9 +109,10 @@ usable.
 
 Global shortcuts capture the display containing the pointer:
 
-- **⌃⌥⌘S** — screenshot. The display dims and the selection starts at the
-  pointer's current position: move the pointer to size the highlighted box and
-  click to capture (Esc cancels). The crop opens a markup editor with
+- **⌃⌥⌘S** — screenshot. The display is frozen once: the overlay dims
+  everything outside the box, which starts at the pointer's current position;
+  move to size and click to capture (Esc cancels). The **same overlay then
+  switches in place to the editor** (no second window or capture pass) with
   rectangles, ellipses, lines, arrows, freehand, text, three redaction styles
   (pixelate, blur, solid black), a **colored frame** toggle for a border around
   the whole image, plus **OCR**: the text-recognition button runs the system
@@ -133,10 +134,10 @@ only pixels — no EXIF/GPS metadata is written — and redactions are baked int
 the PNG rather than left as removable overlays. Capture needs the **Screen
 Recording permission** (System Settings › Privacy & Security › Screen
 Recording); the Settings row and the Capture menu link straight to the pane.
-Screenshots first show the area-selection overlay (the rest of the display dims,
-and the selection stays highlighted), then open the markup/OCR editor; GIF and
-SVG save directly. GIF frames are downscaled to 900 px wide to keep files
-manageable.
+Screenshots freeze the display once; the same overlay dims everything outside
+the selection and then switches in place to the markup/OCR editor for the crop
+(no second window and no second capture). GIF and SVG save directly. GIF frames
+are downscaled to 900 px wide to keep files manageable.
 
 ## Requirements
 

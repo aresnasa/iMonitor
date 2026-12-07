@@ -15,13 +15,6 @@ import SwiftUI
 final class CaptureSelectionWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        if let contentView {
-            contentView.addCursorRect(contentView.bounds, cursor: .crosshair)
-        }
-    }
 }
 
 /// Anchor and current corner, in the overlay's top-left view coordinates.
@@ -74,6 +67,13 @@ struct CaptureSelectionView: View {
         }
         .ignoresSafeArea()
         .onExitCommand(perform: onCancel)
+        .onHover { inside in
+            if inside {
+                NSCursor.crosshair.set()
+            } else {
+                NSCursor.arrow.set()
+            }
+        }
         .background(
             Button("Cancel", action: onCancel)
                 .keyboardShortcut(.cancelAction)

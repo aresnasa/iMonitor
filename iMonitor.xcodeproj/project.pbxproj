@@ -45,6 +45,7 @@
 		8C0093DB126449F6AB55F950 /* ProcessColumnsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F9E04AFA22A9B20A9C8D8B5 /* ProcessColumnsModel.swift */; };
 		8C0BE0E4FEE503F972988EAD /* CaptureSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A38D97871264BC6F1F907D8 /* CaptureSettings.swift */; };
 		9C74D6F8A715F277D7A40334 /* AccessibilityPermission.swift in Sources */ = {isa = PBXBuildFile; fileRef = B51DB1D22889E73A96E3604E /* AccessibilityPermission.swift */; };
+		A3EC15D34ED07BCA641F44AB /* CaptureWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72B9E6E9585CD8320CAA20ED /* CaptureWorkspace.swift */; };
 		A5A256A3DC92704BEC98E9DB /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59F05FCAA582E102F54E637A /* Store.swift */; };
 		AAB84D77962E2FAE195CF014 /* ThemeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05F45D903C41BA05D94BF1CD /* ThemeModel.swift */; };
 		ACC1FCD8574F709E05431DF6 /* Preview Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B50740B11D3815E58EA39639 /* Preview Assets.xcassets */; };
@@ -106,6 +107,7 @@
 		65B44EE509AF585A4BAD28AB /* NettopRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NettopRunner.swift; sourceTree = "<group>"; };
 		67D0C34192E92C20C96B72C7 /* MenuBarItemMover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarItemMover.swift; sourceTree = "<group>"; };
 		6AF0DE13FC428F85783AC331 /* MenuBarLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarLayout.swift; sourceTree = "<group>"; };
+		72B9E6E9585CD8320CAA20ED /* CaptureWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureWorkspace.swift; sourceTree = "<group>"; };
 		733E532228253D04BA91E966 /* MenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuItem.swift; sourceTree = "<group>"; };
 		767700A10FED351DFF6EF2A1 /* IpEntity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IpEntity.swift; sourceTree = "<group>"; };
 		78F7335297E7599BE839529D /* SVGVectorizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SVGVectorizer.swift; sourceTree = "<group>"; };
@@ -159,6 +161,7 @@
 				26FC07D38ECECAF9DF753D57 /* CaptureAnnotation.swift */,
 				D0757F189E0E5538F0066362 /* CaptureEditor.swift */,
 				8A80BDB9488B9C729E75517C /* CaptureSelection.swift */,
+				72B9E6E9585CD8320CAA20ED /* CaptureWorkspace.swift */,
 				0FC3BEE0069D2930A1F0FF82 /* ScreenCaptureCompat.h */,
 				CDFB079DC6ED8E4B13127C77 /* ScreenCaptureCompat.m */,
 				B4B03191DD503E55FA589140 /* ScreenCaptureController.swift */,
@@ -384,6 +387,7 @@
 				144FE790149DEE952C4C0FAA /* CaptureEditor.swift in Sources */,
 				3484B68D5D14C7934E1A0DFA /* CaptureSelection.swift in Sources */,
 				8C0BE0E4FEE503F972988EAD /* CaptureSettings.swift in Sources */,
+				A3EC15D34ED07BCA641F44AB /* CaptureWorkspace.swift in Sources */,
 				C298BD2EE61F5FB5771406CB /* ContentView.swift in Sources */,
 				17CFD01612513DE057781C5D /* ExpandCollapseAction.swift in Sources */,
 				BA546140676E413066A9B987 /* GlobalModel.swift in Sources */,

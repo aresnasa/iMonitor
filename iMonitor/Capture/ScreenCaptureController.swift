@@ -22,13 +22,11 @@ final class ScreenCaptureController {
     /// the recording and encoding finish). Read on the main thread.
     private var isCapturing = false
 
-    /// The markup editor, when open. Also blocks a second capture.
-    private var editorWindow: NSWindow?
-    /// The area-selection overlay, when open.
-    private var selectionWindow: NSWindow?
-    private var selectionModel: CaptureSelectionModel?
+    /// The single capture overlay, when open (selection or editor phase).
+    /// Also blocks a second capture.
+    private var captureWindow: NSWindow?
+    private var captureSession: CaptureSession?
     private var selectionMonitor: Any?
-    private var selectionContext: (image: CGImage, screen: NSScreen, editAfter: Bool)?
     private var previousApp: NSRunningApplication?
 
     // MARK: - Public actions
@@ -37,7 +35,7 @@ final class ScreenCaptureController {
     /// inside). The cropped selection then opens the editor, or saves directly
     /// when Edit before saving is off.
     func captureScreenshot() {
-        guard !isCapturing, editorWindow == nil, selectionWindow == nil else {
+        guard !isCapturing, captureWindow == nil else {
             NSSound.beep()
             return
         }
@@ -64,7 +62,7 @@ final class ScreenCaptureController {
             }
             DispatchQueue.main.async {
                 self.isCapturing = false
-                self.presentSelection(
+                self.presentWorkspace(
                     fullImage: image, screen: screen, editAfter: editAfter)
             }
         }
@@ -75,7 +73,7 @@ final class ScreenCaptureController {
     }
 
     func recordGIF() {
-        guard !isCapturing, editorWindow == nil, selectionWindow == nil else {
+        guard !isCapturing, captureWindow == nil else {
             NSSound.beep()
             return
         }
@@ -122,7 +120,7 @@ final class ScreenCaptureController {
     // MARK: - Stills
 
     private func captureStill(asSVG: Bool) {
-        guard !isCapturing, editorWindow == nil, selectionWindow == nil else {
+        guard !isCapturing, captureWindow == nil else {
             NSSound.beep()
             return
         }
@@ -182,24 +180,31 @@ final class ScreenCaptureController {
         AppLogger.info("Capture: PNG saved to \(url.path)")
     }
 
-    // MARK: - Area selection
+    // MARK: - Unified selection + editor overlay
 
-    private func presentSelection(
+    private func presentWorkspace(
         fullImage: CGImage, screen: NSScreen, editAfter: Bool
     ) {
-        guard selectionWindow == nil else { return }
+        guard captureWindow == nil else { return }
 
         // The anchor is the pointer position when the overlay appears; moving
         // the pointer (or dragging) resizes the box from there.
-        let model = CaptureSelectionModel(initial: initialSelectionPoint(on: screen))
-        selectionModel = model
-        selectionContext = (fullImage, screen, editAfter)
+        let selection = CaptureSelectionModel(initial: initialSelectionPoint(on: screen))
+        let session = CaptureSession(
+            fullImage: fullImage, screen: screen, editAfter: editAfter,
+            selection: selection)
+        captureSession = session
 
-        let view = CaptureSelectionView(
-            image: fullImage,
-            model: model,
+        let view = CaptureWorkspaceView(
+            session: session,
             onCancel: { [weak self] in
-                self?.cancelSelection()
+                self?.closeCaptureOverlay()
+            },
+            onSave: { [weak self] flattened in
+                self?.saveEditedScreenshot(flattened)
+            },
+            onCopy: { [weak self] flattened in
+                self?.copyToPasteboard(flattened)
             })
 
         let hosting = NSHostingView(rootView: view)
@@ -228,34 +233,47 @@ final class ScreenCaptureController {
         } else {
             NSApp.activate(ignoringOtherApps: true)
         }
-        selectionWindow = window
+        captureWindow = window
         NSCursor.crosshair.set()
 
+        installSelectionMonitor(window: window, session: session)
+    }
+
+    /// Tracks the pointer while the selection phase is active. The monitor is
+    /// removed on confirm, so the editor phase receives normal events.
+    private func installSelectionMonitor(window: NSWindow, session: CaptureSession) {
         selectionMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]
         ) { [weak self] event in
-            guard let self, let window = self.selectionWindow,
-                let model = self.selectionModel
+            guard let self, self.captureWindow === window,
+                session.phase == .selecting
             else { return event }
 
             switch event.type {
             case .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp:
-                model.current = self.viewPoint(for: event, in: window)
+                session.selection.current = self.viewPoint(for: event, in: window)
                 if event.type == .leftMouseUp {
                     // Let the monitor callback return before it is removed.
-                    DispatchQueue.main.async { self.confirmSelection() }
+                    DispatchQueue.main.async { self.confirmSelection(session: session) }
                     return nil
                 }
                 return event.type == .mouseMoved ? event : nil
             case .keyDown:
                 if event.keyCode == 53 {  // Esc
-                    DispatchQueue.main.async { self.cancelSelection() }
+                    DispatchQueue.main.async { self.closeCaptureOverlay() }
                     return nil
                 }
                 return event
             default:
                 return event
             }
+        }
+    }
+
+    private func removeSelectionMonitor() {
+        if let monitor = selectionMonitor {
+            NSEvent.removeMonitor(monitor)
+            selectionMonitor = nil
         }
     }
 
@@ -278,77 +296,73 @@ final class ScreenCaptureController {
             y: min(max(0, height - point.y), height))
     }
 
-    private func confirmSelection() {
-        guard let context = selectionContext, let model = selectionModel else { return }
+    private func confirmSelection(session: CaptureSession) {
+        guard session.phase == .selecting else { return }
         let rect = CaptureSelectionGeometry.normalizedRect(
-            model.start, model.current, in: context.screen.frame.size)
+            session.selection.start, session.selection.current, in: session.screen.frame.size)
         guard rect.width >= 4, rect.height >= 4 else { return }
-        finishSelection(
-            rect, fullImage: context.image, screen: context.screen,
-            editAfter: context.editAfter)
+        finishSelection(rect, session: session)
     }
 
-    /// Converts the view-point selection to image pixels and either opens the
-    /// editor or saves the cropped PNG.
-    private func finishSelection(
-        _ rect: CGRect, fullImage: CGImage, screen: NSScreen, editAfter: Bool
-    ) {
-        dismissSelection()
+    /// Crops the one frozen image and either saves it or switches the same
+    /// overlay to the editor. No second window and no second screen capture.
+    private func finishSelection(_ rect: CGRect, session: CaptureSession) {
+        removeSelectionMonitor()
 
-        let scaleX = CGFloat(fullImage.width) / screen.frame.width
-        let scaleY = CGFloat(fullImage.height) / screen.frame.height
+        let scaleX = CGFloat(session.fullImage.width) / session.screen.frame.width
+        let scaleY = CGFloat(session.fullImage.height) / session.screen.frame.height
         let pixelRect = CGRect(
             x: rect.minX * scaleX,
             y: rect.minY * scaleY,
             width: rect.width * scaleX,
             height: rect.height * scaleY
         ).integral.intersection(
-            CGRect(x: 0, y: 0, width: fullImage.width, height: fullImage.height))
+            CGRect(
+                x: 0, y: 0,
+                width: session.fullImage.width, height: session.fullImage.height))
 
         guard pixelRect.width >= 1, pixelRect.height >= 1,
-            let cropped = fullImage.cropping(to: pixelRect)
+            let cropped = session.fullImage.cropping(to: pixelRect)
         else {
-            restorePreviousApp()
+            closeCaptureOverlay()
             return
         }
 
         play("Glass")
 
-        if editAfter {
-            queue.async { [weak self] in
-                guard let self else { return }
-                let pixelated = CaptureAnnotationRenderer.pixelatedImage(cropped)
-                let blurred = CaptureAnnotationRenderer.blurredImage(cropped)
-                DispatchQueue.main.async {
-                    self.presentEditor(
-                        image: cropped, pixelated: pixelated, blurred: blurred, on: screen)
-                }
-            }
-        } else {
+        guard session.editAfter else {
             let url = destinationURL(kind: "Screenshot", extension: "png")
             queue.async { [weak self] in
                 self?.writePNG(cropped, to: url)
-                DispatchQueue.main.async { self?.restorePreviousApp() }
+                DispatchQueue.main.async { self?.closeCaptureOverlay() }
             }
+            return
         }
+
+        session.pixelatedImage = CaptureAnnotationRenderer.pixelatedImage(cropped)
+        session.blurredImage = CaptureAnnotationRenderer.blurredImage(cropped)
+        session.croppedImage = cropped
+        session.phase = .editing
+        NSCursor.arrow.set()
     }
 
-    private func dismissSelection() {
-        if let monitor = selectionMonitor {
-            NSEvent.removeMonitor(monitor)
-            selectionMonitor = nil
+    private func saveEditedScreenshot(_ image: CGImage) {
+        let url = destinationURL(kind: "Screenshot", extension: "png")
+        writePNG(image, to: url)
+        closeCaptureOverlay()
+    }
+
+    private func closeCaptureOverlay() {
+        removeSelectionMonitor()
+        captureSession = nil
+        guard let window = captureWindow else {
+            restorePreviousApp()
+            return
         }
-        selectionModel = nil
-        selectionContext = nil
-        guard let window = selectionWindow else { return }
         window.orderOut(nil)
         window.contentView = nil
         window.close()
-        selectionWindow = nil
-    }
-
-    private func cancelSelection() {
-        dismissSelection()
+        captureWindow = nil
         restorePreviousApp()
     }
 
@@ -360,73 +374,6 @@ final class ScreenCaptureController {
         }
         previousApp = nil
     }
-
-    // MARK: - Markup / OCR editor
-
-    private func presentEditor(
-        image: CGImage, pixelated: CGImage?, blurred: CGImage?, on screen: NSScreen
-    ) {
-        guard editorWindow == nil else { return }
-        if previousApp == nil {
-            previousApp = NSWorkspace.shared.frontmostApplication
-        }
-
-        let view = CaptureEditorView(
-            image: image,
-            pixelatedImage: pixelated,
-            blurredImage: blurred,
-            onSave: { [weak self] flattened in
-                guard let self else { return }
-                let url = self.destinationURL(kind: "Screenshot", extension: "png")
-                self.writePNG(flattened, to: url)
-                self.closeEditor()
-            },
-            onCopy: { [weak self] flattened in
-                self?.copyToPasteboard(flattened)
-            },
-            onCancel: { [weak self] in
-                self?.closeEditor()
-            })
-
-        let hosting = NSHostingView(rootView: view)
-        hosting.frame = NSRect(origin: .zero, size: screen.frame.size)
-        hosting.autoresizingMask = [.width, .height]
-
-        let window = CaptureEditorWindow(
-            contentRect: screen.frame,
-            styleMask: .borderless,
-            backing: .buffered,
-            defer: false)
-        // Above the menu bar and Dock so the captured image is shown whole;
-        // still below system alerts and the screen lock's cover.
-        window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-        window.isOpaque = true
-        window.backgroundColor = .black
-        window.hasShadow = false
-        window.isReleasedWhenClosed = false
-        window.collectionBehavior = [
-            .canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle,
-        ]
-        window.contentView = hosting
-        window.setFrame(screen.frame, display: true)
-        window.makeKeyAndOrderFront(nil)
-        if #available(macOS 14.0, *) {
-            NSApp.activate()
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
-        }
-        editorWindow = window
-    }
-
-    private func closeEditor() {
-        guard let window = editorWindow else { return }
-        window.orderOut(nil)
-        window.contentView = nil
-        window.close()
-        editorWindow = nil
-        restorePreviousApp()
-    }
-
     private func copyToPasteboard(_ image: CGImage) {
         let representation = NSBitmapImageRep(cgImage: image)
         guard let data = representation.representation(using: .png, properties: [:]) else {
