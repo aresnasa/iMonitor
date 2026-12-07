@@ -26,6 +26,9 @@ final class ScreenCaptureController {
     private var editorWindow: NSWindow?
     /// The area-selection overlay, when open.
     private var selectionWindow: NSWindow?
+    private var selectionModel: CaptureSelectionModel?
+    private var selectionMonitor: Any?
+    private var selectionContext: (image: CGImage, screen: NSScreen, editAfter: Bool)?
     private var previousApp: NSRunningApplication?
 
     // MARK: - Public actions
@@ -186,12 +189,15 @@ final class ScreenCaptureController {
     ) {
         guard selectionWindow == nil else { return }
 
+        // The anchor is the pointer position when the overlay appears; moving
+        // the pointer (or dragging) resizes the box from there.
+        let model = CaptureSelectionModel(initial: initialSelectionPoint(on: screen))
+        selectionModel = model
+        selectionContext = (fullImage, screen, editAfter)
+
         let view = CaptureSelectionView(
             image: fullImage,
-            onSelected: { [weak self] rect in
-                self?.finishSelection(
-                    rect, fullImage: fullImage, screen: screen, editAfter: editAfter)
-            },
+            model: model,
             onCancel: { [weak self] in
                 self?.cancelSelection()
             })
@@ -213,6 +219,7 @@ final class ScreenCaptureController {
         window.collectionBehavior = [
             .canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle,
         ]
+        window.acceptsMouseMovedEvents = true
         window.contentView = hosting
         window.setFrame(screen.frame, display: true)
         window.makeKeyAndOrderFront(nil)
@@ -223,6 +230,62 @@ final class ScreenCaptureController {
         }
         selectionWindow = window
         NSCursor.crosshair.set()
+
+        selectionMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]
+        ) { [weak self] event in
+            guard let self, let window = self.selectionWindow,
+                let model = self.selectionModel
+            else { return event }
+
+            switch event.type {
+            case .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp:
+                model.current = self.viewPoint(for: event, in: window)
+                if event.type == .leftMouseUp {
+                    // Let the monitor callback return before it is removed.
+                    DispatchQueue.main.async { self.confirmSelection() }
+                    return nil
+                }
+                return event.type == .mouseMoved ? event : nil
+            case .keyDown:
+                if event.keyCode == 53 {  // Esc
+                    DispatchQueue.main.async { self.cancelSelection() }
+                    return nil
+                }
+                return event
+            default:
+                return event
+            }
+        }
+    }
+
+    /// Pointer position at overlay time, converted to top-left view points.
+    private func initialSelectionPoint(on screen: NSScreen) -> CGPoint {
+        let mouse = NSEvent.mouseLocation
+        let localX = mouse.x - screen.frame.minX
+        let localTopY = screen.frame.height - (mouse.y - screen.frame.minY)
+        return CGPoint(
+            x: min(max(0, localX), screen.frame.width),
+            y: min(max(0, localTopY), screen.frame.height))
+    }
+
+    /// Mouse event position in the overlay's top-left view coordinates.
+    private func viewPoint(for event: NSEvent, in window: NSWindow) -> CGPoint {
+        let point = event.locationInWindow
+        let height = window.frame.height
+        return CGPoint(
+            x: min(max(0, point.x), window.frame.width),
+            y: min(max(0, height - point.y), height))
+    }
+
+    private func confirmSelection() {
+        guard let context = selectionContext, let model = selectionModel else { return }
+        let rect = CaptureSelectionGeometry.normalizedRect(
+            model.start, model.current, in: context.screen.frame.size)
+        guard rect.width >= 4, rect.height >= 4 else { return }
+        finishSelection(
+            rect, fullImage: context.image, screen: context.screen,
+            editAfter: context.editAfter)
     }
 
     /// Converts the view-point selection to image pixels and either opens the
@@ -271,6 +334,12 @@ final class ScreenCaptureController {
     }
 
     private func dismissSelection() {
+        if let monitor = selectionMonitor {
+            NSEvent.removeMonitor(monitor)
+            selectionMonitor = nil
+        }
+        selectionModel = nil
+        selectionContext = nil
         guard let window = selectionWindow else { return }
         window.orderOut(nil)
         window.contentView = nil

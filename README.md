@@ -109,8 +109,9 @@ usable.
 
 Global shortcuts capture the display containing the pointer:
 
-- **⌃⌥⌘S** — screenshot. The display dims; drag a rectangle to highlight the
-  area to capture (Esc cancels), and the crop opens a markup editor with
+- **⌃⌥⌘S** — screenshot. The display dims and the selection starts at the
+  pointer's current position: move the pointer to size the highlighted box and
+  click to capture (Esc cancels). The crop opens a markup editor with
   rectangles, ellipses, lines, arrows, freehand, text, three redaction styles
   (pixelate, blur, solid black), a **colored frame** toggle for a border around
   the whole image, plus **OCR**: the text-recognition button runs the system

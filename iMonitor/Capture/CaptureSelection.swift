@@ -2,10 +2,11 @@
 //  CaptureSelection.swift
 //  iMonitor
 //
-//  Area selection before a screenshot: the frozen display is shown full-screen,
-//  everything outside the drag rectangle is dimmed, and the selected area stays
-//  at full brightness with a highlighted border. The capture controller crops
-//  the frozen image to the rectangle and opens the editor (or saves directly).
+//  Area selection before a screenshot. The frozen display is shown full-screen
+//  dimmed outside the selection. The anchor is the pointer position at the
+//  moment the overlay appears; moving the pointer updates the highlighted
+//  rectangle, and a click confirms it. The controller feeds mouse positions
+//  into the model via a local event monitor.
 //
 
 import AppKit
@@ -23,13 +24,21 @@ final class CaptureSelectionWindow: NSWindow {
     }
 }
 
+/// Anchor and current corner, in the overlay's top-left view coordinates.
+final class CaptureSelectionModel: ObservableObject {
+    @Published var start: CGPoint
+    @Published var current: CGPoint
+
+    init(initial: CGPoint) {
+        start = initial
+        current = initial
+    }
+}
+
 struct CaptureSelectionView: View {
     let image: CGImage
-    let onSelected: (CGRect) -> Void
+    @ObservedObject var model: CaptureSelectionModel
     let onCancel: () -> Void
-
-    @State private var start: CGPoint?
-    @State private var current: CGPoint?
 
     private var nsImage: NSImage {
         NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
@@ -57,10 +66,11 @@ struct CaptureSelectionView: View {
                     sizeLabel(selection, in: size)
                 }
 
+                anchorMarker
+
                 hint
             }
             .contentShape(Rectangle())
-            .gesture(selectionGesture(in: size))
         }
         .ignoresSafeArea()
         .onExitCommand(perform: onCancel)
@@ -71,9 +81,18 @@ struct CaptureSelectionView: View {
         )
     }
 
+    private var anchorMarker: some View {
+        Circle()
+            .fill(Color.accentColor)
+            .frame(width: 7, height: 7)
+            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+            .position(model.start)
+            .allowsHitTesting(false)
+    }
+
     private var hint: some View {
         VStack {
-            Text("Drag to select · Esc to cancel")
+            Text("Move to size · Click to capture · Esc to cancel")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(.white)
                 .padding(.horizontal, 12)
@@ -116,33 +135,17 @@ struct CaptureSelectionView: View {
                 y: rect.minY > 32 ? rect.minY - 18 : rect.maxY + 18)
     }
 
-    private func selectionGesture(in size: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                if start == nil {
-                    start = value.startLocation
-                }
-                current = value.location
-            }
-            .onEnded { value in
-                let rect = normalizedRect(
-                    start ?? value.startLocation, value.location, in: size)
-                start = nil
-                current = nil
-                if rect.width >= 4, rect.height >= 4 {
-                    onSelected(rect)
-                } else {
-                    onCancel()
-                }
-            }
-    }
-
     private func selectionRect(in size: CGSize) -> CGRect? {
-        guard let start, let current else { return nil }
-        return normalizedRect(start, current, in: size)
+        let rect = CaptureSelectionGeometry.normalizedRect(
+            model.start, model.current, in: size)
+        guard rect.width > 0 || rect.height > 0 else { return nil }
+        return rect
     }
+}
 
-    private func normalizedRect(_ a: CGPoint, _ b: CGPoint, in size: CGSize) -> CGRect {
+enum CaptureSelectionGeometry {
+    /// Clamps both corners to the overlay and returns a positive-size rect.
+    static func normalizedRect(_ a: CGPoint, _ b: CGPoint, in size: CGSize) -> CGRect {
         let x = max(0, min(a.x, b.x))
         let y = max(0, min(a.y, b.y))
         let maxX = min(size.width, max(a.x, b.x))
