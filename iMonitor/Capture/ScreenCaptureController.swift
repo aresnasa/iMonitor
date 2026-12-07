@@ -28,9 +28,17 @@ final class ScreenCaptureController {
     private var captureSession: CaptureSession?
     private var selectionMonitor: Any?
     private var previousApp: NSRunningApplication?
-    /// True between a drawing mouse-down inside the selection and its mouse-up;
-    /// the SwiftUI canvas owns those events.
-    private var isMarkupDragInFlight = false
+    /// Which view owns the current mouse gesture: the floating toolbar, the
+    /// SwiftUI markup canvas, or the selection model. Continuing an in-flight
+    /// route keeps drags working even when the toolbar follows the selection
+    /// and moves under the cursor.
+    private enum OverlayMouseRoute {
+        case none
+        case toolbar
+        case selection
+        case markup
+    }
+    private var mouseRoute: OverlayMouseRoute = .none
     private var isPreparingRedactionLayers = false
 
     // MARK: - Public actions
@@ -198,7 +206,7 @@ final class ScreenCaptureController {
             fullImage: fullImage, screen: screen, quickActions: quickActions,
             selection: selection)
         captureSession = session
-        isMarkupDragInFlight = false
+        mouseRoute = .none
         isPreparingRedactionLayers = false
 
         let view = CaptureWorkspaceView(
@@ -274,18 +282,39 @@ final class ScreenCaptureController {
                     session.selection.rect.map {
                         $0.width >= 4 && $0.height >= 4
                     } ?? false
-                if hasSelection,
-                    CaptureSelectionGeometry.actionBarRect(in: window.frame.size)
-                        .contains(point)
-                {
+                let barWidth =
+                    session.quickActions
+                    ? CaptureSelectionGeometry.actionBarWidth
+                    : CaptureSelectionGeometry.compactActionBarWidth
+                let barRect = CaptureSelectionGeometry.actionBarRect(
+                    for: session.selection.rect, toolbarWidth: barWidth,
+                    in: window.frame.size)
+
+                // Continue whatever the mouse-down started, even if the
+                // selection (and its floating toolbar) moves under the cursor.
+                switch self.mouseRoute {
+                case .toolbar, .markup:
+                    if event.type == .leftMouseUp { self.mouseRoute = .none }
                     return event
+                case .selection:
+                    switch event.type {
+                    case .leftMouseDragged:
+                        session.selection.mouseDragged(
+                            to: point, in: window.frame.size)
+                    default:
+                        session.selection.mouseUp(at: point, in: window.frame.size)
+                    }
+                    if event.type == .leftMouseUp { self.mouseRoute = .none }
+                    return nil
+                case .none:
+                    break
                 }
 
-                // A markup drag is owned by the SwiftUI canvas until mouse-up.
-                if self.isMarkupDragInFlight {
-                    if event.type == .leftMouseUp {
-                        self.isMarkupDragInFlight = false
-                    }
+                // Only a press starts a new gesture; stray drags pass through.
+                guard event.type == .leftMouseDown else { return event }
+
+                if hasSelection, barRect.contains(point) {
+                    self.mouseRoute = .toolbar
                     return event
                 }
 
@@ -295,28 +324,18 @@ final class ScreenCaptureController {
                     session.selection.contains(point),
                     !session.selection.isHandleHit(point)
                 {
-                    if event.type == .leftMouseDown {
-                        self.isMarkupDragInFlight = true
-                    }
+                    self.mouseRoute = .markup
                     return event
                 }
 
                 // Pressing outside the box starts a new selection; the old
                 // annotations refer to the previous area.
-                if event.type == .leftMouseDown, hasSelection,
-                    !session.selection.contains(point)
-                {
+                if hasSelection, !session.selection.contains(point) {
                     session.markup.clearAnnotations()
                 }
 
-                switch event.type {
-                case .leftMouseDown:
-                    session.selection.mouseDown(at: point, in: window.frame.size)
-                case .leftMouseDragged:
-                    session.selection.mouseDragged(to: point, in: window.frame.size)
-                default:
-                    session.selection.mouseUp(at: point, in: window.frame.size)
-                }
+                self.mouseRoute = .selection
+                session.selection.mouseDown(at: point, in: window.frame.size)
                 return nil
             case .keyDown:
                 if event.keyCode == 53 {  // Esc
@@ -480,7 +499,7 @@ final class ScreenCaptureController {
 
     private func closeCaptureOverlay() {
         removeSelectionMonitor()
-        isMarkupDragInFlight = false
+        mouseRoute = .none
         isPreparingRedactionLayers = false
         captureSession = nil
         guard let window = captureWindow else {

@@ -226,16 +226,50 @@ final class CaptureSelectionModel: ObservableObject {
 
 enum CaptureSelectionGeometry {
     static let actionBarWidth: CGFloat = 560
+    static let compactActionBarWidth: CGFloat = 200
     static let actionBarHeight: CGFloat = 44
+    static let actionBarGap: CGFloat = 10
+    static let actionBarMargin: CGFloat = 12
 
-    /// The bottom action bar that SwiftUI buttons own. The controller's local
-    /// event monitor lets events in this region through so the buttons work.
-    static func actionBarRect(in size: CGSize) -> CGRect {
-        CGRect(
-            x: size.width / 2 - actionBarWidth / 2,
-            y: size.height - 64,
-            width: actionBarWidth,
-            height: actionBarHeight)
+    /// The floating toolbar follows the selection: below it when there is
+    /// room, otherwise above it, and tucked inside the bottom edge of the
+    /// selection when neither side fits. Horizontally it centres on the
+    /// selection and is clamped to the screen.
+    ///
+    /// The controller uses the same rect to let clicks through to the SwiftUI
+    /// buttons, so the visual bar and its hit area can never drift apart.
+    static func actionBarRect(
+        for selection: CGRect?, toolbarWidth: CGFloat, in size: CGSize
+    ) -> CGRect {
+        let width = min(toolbarWidth, max(0, size.width - actionBarMargin * 2))
+        let height = actionBarHeight
+
+        guard let selection, selection.width >= 4, selection.height >= 4 else {
+            return CGRect(
+                x: (size.width - width) / 2,
+                y: size.height - 64,
+                width: width, height: height)
+        }
+
+        let maxX = max(actionBarMargin, size.width - actionBarMargin - width)
+        let x = min(
+            max(actionBarMargin, selection.midX - width / 2), maxX)
+
+        let y: CGFloat
+        if selection.maxY + actionBarGap + height + actionBarMargin
+            <= size.height
+        {
+            y = selection.maxY + actionBarGap
+        } else if selection.minY - actionBarGap - height >= actionBarMargin {
+            y = selection.minY - actionBarGap - height
+        } else {
+            // No room outside the box: dock to the bottom inside it.
+            y = min(
+                max(actionBarMargin, selection.maxY - actionBarGap - height),
+                max(actionBarMargin, size.height - actionBarMargin - height))
+        }
+
+        return CGRect(x: x, y: y, width: width, height: height)
     }
 }
 
@@ -670,7 +704,14 @@ struct CaptureSelectionView: View {
     // MARK: - Toolbar
 
     private func actionBar(size: CGSize) -> some View {
-        Group {
+        let width =
+            showsQuickActions
+            ? CaptureSelectionGeometry.actionBarWidth
+            : CaptureSelectionGeometry.compactActionBarWidth
+        let bar = CaptureSelectionGeometry.actionBarRect(
+            for: model.rect, toolbarWidth: width, in: size)
+
+        return Group {
             if showsQuickActions {
                 fullToolbar
             } else {
@@ -678,17 +719,14 @@ struct CaptureSelectionView: View {
             }
         }
         .padding(.horizontal, 10)
-        .frame(
-            width: showsQuickActions ? CaptureSelectionGeometry.actionBarWidth : 200,
-            height: CaptureSelectionGeometry.actionBarHeight
-        )
+        .frame(width: bar.width, height: bar.height)
         .background(RoundedRectangle(cornerRadius: 12).fill(.ultraThinMaterial))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
                 .stroke(Color.secondary.opacity(0.18), lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
-        .position(x: size.width / 2, y: size.height - 42)
+        .position(x: bar.midX, y: bar.midY)
     }
 
     private var fullToolbar: some View {
