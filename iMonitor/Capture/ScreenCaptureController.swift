@@ -27,6 +27,7 @@ final class ScreenCaptureController {
     private var captureWindow: NSWindow?
     private var captureSession: CaptureSession?
     private var selectionMonitor: Any?
+    private var globalKeyMonitor: Any?
     private var previousApp: NSRunningApplication?
     /// Which view owns the current mouse gesture: the floating toolbar, the
     /// SwiftUI markup canvas, or the selection model. Continuing an in-flight
@@ -251,12 +252,15 @@ final class ScreenCaptureController {
         window.acceptsMouseMovedEvents = true
         window.contentView = hosting
         window.setFrame(screen.frame, display: true)
+
+        // The overlay must be the key window of the active app, otherwise Esc
+        // follows the previous frontmost app and never reaches iMonitor.
+        // activate(ignoringOtherApps:) still forces activation for LSUIElement
+        // apps where the cooperative activate() can be refused.
+        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
-        if #available(macOS 14.0, *) {
-            NSApp.activate()
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
-        }
+        window.makeKey()
+
         captureWindow = window
         NSCursor.crosshair.set()
 
@@ -351,12 +355,27 @@ final class ScreenCaptureController {
                 return event
             }
         }
+
+        // Fallback for the moment before activation takes effect (or if the
+        // cooperative activation is refused): catch Esc even when another app
+        // is frontmost. Text entry and the OCR sheet have their own Esc, but
+        // they only run while iMonitor is active, where the global monitor
+        // does not see our own events.
+        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) {
+            [weak self] event in
+            guard event.keyCode == 53, let self else { return }
+            DispatchQueue.main.async { self.closeCaptureOverlay() }
+        }
     }
 
     private func removeSelectionMonitor() {
         if let monitor = selectionMonitor {
             NSEvent.removeMonitor(monitor)
             selectionMonitor = nil
+        }
+        if let monitor = globalKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalKeyMonitor = nil
         }
     }
 
