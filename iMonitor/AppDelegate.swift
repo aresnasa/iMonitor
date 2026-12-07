@@ -718,13 +718,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openCapturesFolderFromMenu(_ sender: AnyObject?) {
-        try? FileManager.default.createDirectory(
-            at: CaptureSettings.folderURL, withIntermediateDirectories: true)
-        NSWorkspace.shared.open(CaptureSettings.folderURL)
+        // Menu actions run inside the menu's tracking loop; opening another app
+        // from here can be ignored, so let the loop unwind first.
+        DispatchQueue.main.async {
+            try? FileManager.default.createDirectory(
+                at: CaptureSettings.folderURL, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(CaptureSettings.folderURL)
+        }
     }
 
     @objc private func openScreenRecordingSettingsFromMenu(_ sender: AnyObject?) {
-        ScreenCapturePermission.openSystemSettings()
+        // Same tracking-loop delay as above, plus activation: the status menu
+        // comes from a nonactivating accessory app, and macOS 27's Settings
+        // deep link is only handled for the frontmost app.
+        DispatchQueue.main.async {
+            if #available(macOS 14.0, *) {
+                NSApp.activate()
+            } else {
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            AppLogger.info("Capture: opening Screen Recording settings")
+            ScreenCapturePermission.openSystemSettings()
+        }
     }
 
     /// Menu-triggered captures wait for the tracking loop to unwind and for the

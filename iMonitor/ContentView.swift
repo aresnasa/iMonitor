@@ -23,6 +23,15 @@ struct ContentView: View {
                     .foregroundColor(.secondary)
                     .font(.system(size: 11, weight: .regular))
                 Spacer()
+                Button(action: { AppDelegate.shared.captureFromMenu(.screenshot) }) {
+                    Image(systemName: "camera.viewfinder")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(
+                    "Take a screenshot (\(CaptureShortcut.screenshot.current.displayString)) — "
+                        + "change the shortcut in Settings › Screen Capture")
                 Button(action: openLogFolder) {
                     Image(systemName: "doc.text.viewfinder")
                         .font(.system(size: 12))

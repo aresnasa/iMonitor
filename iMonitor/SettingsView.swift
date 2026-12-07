@@ -304,6 +304,12 @@ struct CaptureSettingsView: View {
                 Text("Screenshot")
                     .font(.system(size: 11))
                 Spacer()
+                Button(action: { AppDelegate.shared.captureFromMenu(.screenshot) }) {
+                    Image(systemName: "camera.viewfinder")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .help("Take a screenshot now (closes this panel)")
                 ShortcutField(recorder: screenshotRecorder)
             }
 

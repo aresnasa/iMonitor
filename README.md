@@ -116,7 +116,9 @@ Global shortcuts capture the display containing the pointer:
   when zoomed in.
 
 All three shortcuts can be re-recorded under **Settings › Screen Capture**;
-they use the same Accessibility grant as the lock. Files go to `~/Desktop` by
+they use the same Accessibility grant as the lock. The camera button in the
+panel header (and **Capture › Screenshot**) runs the same screenshot action
+without remembering the chord. Files go to `~/Desktop` by
 default (the folder is configurable) as
 `iMonitor Screenshot/Recording/Vector <date>.<ext>`. Capture needs the **Screen
 Recording permission** (System Settings › Privacy & Security › Screen

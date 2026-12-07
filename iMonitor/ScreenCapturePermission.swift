@@ -22,13 +22,26 @@ enum ScreenCapturePermission {
         CGRequestScreenCaptureAccess()
     }
 
-    /// Deep link into the Screen Recording list in System Settings.
+    /// Deep link into the Screen Recording list in System Settings. The
+    /// Privacy & Security pane moved between macOS releases, so try the known
+    /// URLs in order and fall back to opening System Settings itself. Callers
+    /// that run inside a menu tracking loop must dispatch this asynchronously.
     static func openSystemSettings() {
-        let url = URL(
-            string:
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
-        )!
-        NSWorkspace.shared.open(url)
+        let candidates = [
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture",
+            "x-apple.systempreferences:com.apple.preference.security",
+            "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension",
+        ]
+        for candidate in candidates {
+            if let url = URL(string: candidate), NSWorkspace.shared.open(url) {
+                return
+            }
+        }
+        AppLogger.warn(
+            "ScreenCapturePermission: Settings deep links failed; launching System Settings")
+        NSWorkspace.shared.open(
+            URL(fileURLWithPath: "/System/Applications/System Settings.app"))
     }
 
     /// Posted after the app returns to the foreground, so the Settings row can
