@@ -109,6 +109,23 @@ enum AppConfig {
     @UserDefaultsWrapper(key: "screenLockFirstUsePasswordSetupCompleted", default: false)
     static var screenLockFirstUsePasswordSetupCompleted: Bool
 
+    // MARK: - Screen capture
+
+    /// Folder captures are written to. Empty means the user's Desktop.
+    @UserDefaultsWrapper(key: "captureFolderPath", default: "")
+    static var captureFolderPath: String
+
+    /// GIF recording length in seconds.
+    @UserDefaultsWrapper(key: "captureGIFDuration", default: 5.0)
+    static var captureGIFDuration: Double
+
+    static let captureGIFMinimumDuration: Double = 2
+    static let captureGIFMaximumDuration: Double = 20
+
+    /// GIF frames are downscaled to this width. Full Retina frames at 10 fps
+    /// would make multi-megabyte files and take seconds to encode.
+    static let captureGIFMaximumWidth: Double = 900
+
     /// Posted after the settings pane changes any of the menu-bar options above.
     /// A notification rather than a setter, matching the mostly-static AppConfig.
     static let preferencesChangedNotification = Notification.Name("iMonitorPreferencesChanged")

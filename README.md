@@ -11,6 +11,7 @@ A macOS menu bar system monitor that displays CPU, Memory, GPU utilization and n
 - **Hide Menu Bar Icons** — An arrow and separator that tuck icons you choose out of sight (ported from Hidden Bar), with auto-collapse and expand-on-hover
 - **Hidden Icons Dropdown** — Double-click the arrow (or the iMonitor icon) to list every menu-bar icon in one dropdown — fully hidden ones and icons squeezed behind the notch included — click to open, ⌘-drag to rearrange, without expanding the bar
 - **Screen Lock (Input Lock)** — Cover every display and block keyboard/mouse input without locking the macOS session. Unlock with a password or, on Touch ID Macs, the fingerprint sensor. The password defaults to `universe42` and can be customized in Settings with no complexity rules; `universe42` always unlocks and clears a custom password. The lock shortcut is configurable (default ⌃⌥⌘L), and the input hook exists only while the lock is on.
+- **Screen Capture** — Global shortcuts save the display under the pointer as a PNG screenshot, an animated GIF, or an editable SVG. All three shortcuts and the GIF length are configurable; the SVG is rebuilt from vector rectangles rather than embedding a bitmap.
 - **Dark Mode** — Automatically adapts to system appearance
 - **Universal Binary** — Native support for Apple Silicon (arm64) and Intel (x86_64)
 
@@ -103,6 +104,24 @@ lock is up; thermal throttling and Low Power Mode remain under macOS control.
 Normal sleeping resumes on unlock. If macOS itself sleeps or shows the login
 window, iMonitor releases the input block so the system password field stays
 usable.
+
+## Screen Capture
+
+Global shortcuts capture the display containing the pointer:
+
+- **⌃⌥⌘S** — PNG screenshot.
+- **⌃⌥⌘G** — animated GIF at 10 fps (length configurable, 5 s by default).
+- **⌃⌥⌘V** — SVG: the image is quantized to a small palette and rebuilt from
+  vector rectangles, so flat UI areas stay editable; fine text becomes blocky
+  when zoomed in.
+
+All three shortcuts can be re-recorded under **Settings › Screen Capture**;
+they use the same Accessibility grant as the lock. Files go to `~/Desktop` by
+default (the folder is configurable) as
+`iMonitor Screenshot/Recording/Vector <date>.<ext>`. Capture needs the **Screen
+Recording permission** (System Settings › Privacy & Security › Screen
+Recording); the Settings row and the Capture menu link straight to the pane.
+GIF frames are downscaled to 900 px wide to keep files manageable.
 
 ## Requirements
 

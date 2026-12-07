@@ -72,6 +72,10 @@ struct SettingsView: View {
 
             Divider()
 
+            CaptureSettingsView()
+
+            Divider()
+
             ScreenLockSettingsView()
 
             Divider()
@@ -209,13 +213,205 @@ struct ProcessColumnSettingsView: View {
     }
 }
 
+/// One recorded chord: the click-to-record button plus Reset when the user
+/// changed it. Shared by the capture and lock settings sections.
+struct ShortcutField: View {
+    @ObservedObject var recorder: ShortcutRecorder
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: { recorder.toggle() }) {
+                Text(
+                    recorder.isRecording
+                        ? "Press shortcut…"
+                        : recorder.shortcut.displayString
+                )
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(
+                    recorder.isRecording ? Color.accentColor : Color.primary
+                )
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(Color.secondary.opacity(0.1))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5)
+                        .stroke(
+                            recorder.isRecording
+                                ? Color.accentColor
+                                : Color.secondary.opacity(0.25),
+                            lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+
+            if recorder.shortcut != recorder.defaultShortcut {
+                Button("Reset") { recorder.reset() }
+                    .controlSize(.small)
+            }
+        }
+    }
+}
+
+/// Screen capture: PNG, animated GIF and editable SVG, each with its own
+/// global shortcut. Screen Recording is a TCC permission, so the grant state
+/// is surfaced right where the shortcuts live.
+struct CaptureSettingsView: View {
+    @State private var permissionGranted = ScreenCapturePermission.isGranted
+    @State private var folderDisplayPath = CaptureSettings.folderDisplayPath
+    @AppStorage("captureGIFDuration") private var gifDuration = 5.0
+
+    @StateObject private var screenshotRecorder = ShortcutRecorder(
+        storage: CaptureShortcut.screenshot)
+    @StateObject private var gifRecorder = ShortcutRecorder(storage: CaptureShortcut.gif)
+    @StateObject private var svgRecorder = ShortcutRecorder(storage: CaptureShortcut.svg)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Screen Capture")
+                .font(.system(size: 11, weight: .semibold))
+
+            HStack(spacing: 6) {
+                Image(
+                    systemName: permissionGranted
+                        ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                )
+                .font(.system(size: 10))
+                .foregroundStyle(permissionGranted ? .green : .orange)
+                Text(
+                    permissionGranted
+                        ? "Screen Recording ready"
+                        : "Screen Recording permission required"
+                )
+                .font(.system(size: 10))
+                .foregroundColor(.secondary)
+
+                if !permissionGranted {
+                    Spacer()
+                    Button("Grant\u{2026}") {
+                        if !ScreenCapturePermission.request() {
+                            ScreenCapturePermission.openSystemSettings()
+                        }
+                        permissionGranted = ScreenCapturePermission.isGranted
+                    }
+                    .controlSize(.small)
+                }
+            }
+
+            HStack(spacing: 6) {
+                Text("Screenshot")
+                    .font(.system(size: 11))
+                Spacer()
+                ShortcutField(recorder: screenshotRecorder)
+            }
+
+            HStack(spacing: 6) {
+                Text("Animated GIF")
+                    .font(.system(size: 11))
+                Spacer()
+                ShortcutField(recorder: gifRecorder)
+            }
+
+            HStack(spacing: 6) {
+                Text("Editable SVG")
+                    .font(.system(size: 11))
+                Spacer()
+                ShortcutField(recorder: svgRecorder)
+            }
+
+            HStack(spacing: 6) {
+                Text("GIF length")
+                    .font(.system(size: 11))
+                Spacer()
+                Stepper(value: $gifDuration, in: 2...20, step: 1) {
+                    Text("\(Int(gifDuration)) s")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+            }
+            .help("How long an animated capture records")
+
+            HStack(spacing: 6) {
+                Text("Save to")
+                    .font(.system(size: 11))
+                Text(folderDisplayPath)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Change\u{2026}") { chooseFolder() }
+                    .controlSize(.small)
+                Button("Open") { openFolder() }
+                    .controlSize(.small)
+            }
+
+            Text(
+                "Shortcuts capture the display under the pointer. PNG and SVG save "
+                    + "immediately; GIF records for the chosen length at 10 fps. SVG is a "
+                    + "posterized vector approximation: flat areas become editable "
+                    + "rectangles and fine text becomes blocky when zoomed in. Shortcuts "
+                    + "need the same Accessibility grant as the lock; Screen Recording is "
+                    + "required to read the display, and macOS may ask you to relaunch "
+                    + "iMonitor after granting it."
+            )
+            .font(.system(size: 9))
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(
+                for: ScreenCapturePermission.mayHaveChangedNotification)
+        ) { _ in
+            permissionGranted = ScreenCapturePermission.isGranted
+        }
+        .onReceive(
+            NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
+        ) { _ in
+            stopRecorders()
+        }
+        .onDisappear {
+            stopRecorders()
+        }
+    }
+
+    private func stopRecorders() {
+        screenshotRecorder.stop()
+        gifRecorder.stop()
+        svgRecorder.stop()
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.directoryURL = CaptureSettings.folderURL
+        if panel.runModal() == .OK, let url = panel.url {
+            AppConfig.captureFolderPath = url.path
+            folderDisplayPath = CaptureSettings.folderDisplayPath
+        }
+    }
+
+    private func openFolder() {
+        let folder = CaptureSettings.folderURL
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(folder)
+    }
+}
+
 /// Input lock: covers every display and suppresses keyboard/mouse events
 /// without locking the macOS session. Blocking input needs Accessibility, so
 /// the grant state is surfaced right where the button lives.
 struct ScreenLockSettingsView: View {
     @State private var accessibilityGranted = AccessibilityPermission.isGranted
     @State private var passwordIsSet = ScreenLockPassword.hasCustomPassword
-    @StateObject private var shortcutRecorder = ScreenLockShortcutRecorder()
+    @StateObject private var shortcutRecorder = ShortcutRecorder(
+        storage: ScreenLockShortcut.storage)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -303,37 +499,7 @@ struct ScreenLockSettingsView: View {
                 Text("Lock shortcut")
                     .font(.system(size: 11))
                 Spacer()
-                Button(action: { shortcutRecorder.toggle() }) {
-                    Text(
-                        shortcutRecorder.isRecording
-                            ? "Press shortcut…"
-                            : shortcutRecorder.shortcut.displayString
-                    )
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(
-                        shortcutRecorder.isRecording ? Color.accentColor : Color.primary
-                    )
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(Color.secondary.opacity(0.1))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5)
-                            .stroke(
-                                shortcutRecorder.isRecording
-                                    ? Color.accentColor
-                                    : Color.secondary.opacity(0.25),
-                                lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-
-                if shortcutRecorder.shortcut != .default {
-                    Button("Reset") { shortcutRecorder.reset() }
-                        .controlSize(.small)
-                }
+                ShortcutField(recorder: shortcutRecorder)
             }
 
             Text(

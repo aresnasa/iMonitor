@@ -31,6 +31,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // Screen lock: covers every display and blocks keyboard/mouse input without
     // asking macOS to lock the session. The input tap exists only while locked.
     let screenLockController = ScreenLockController.shared
+    // PNG / animated GIF / editable SVG captures of the display under the
+    // pointer, driven by the global shortcuts below.
+    let captureController = ScreenCaptureController()
     @ObservedObject var globalModel = SharedStore.globalModel
     @ObservedObject var systemDataModel = SharedStore.systemDataModel
     @ObservedObject var statusDataModel = SharedStore.statusDataModel
@@ -132,6 +135,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if self?.handleScreenLockShortcut(event) == true { return }
+            if self?.handleCaptureShortcut(event) == true { return }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if flags == [.command, .shift] && event.charactersIgnoringModifiers == "m" {
                 DispatchQueue.main.async { self?.togglePanel(self) }
@@ -140,8 +144,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // The Settings shortcut recorder owns every key while it is
             // capturing a chord, including the panel-toggle shortcut.
-            if ScreenLockShortcut.isRecording { return event }
+            if ShortcutRecorder.isAnyRecording { return event }
             if self?.handleScreenLockShortcut(event) == true { return nil }
+            if self?.handleCaptureShortcut(event) == true { return nil }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if flags == [.command, .shift] && event.charactersIgnoringModifiers == "m" {
                 self?.togglePanel(self)
@@ -156,6 +161,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         NotificationCenter.default.post(
             name: AccessibilityPermission.mayHaveChangedNotification, object: nil)
+        NotificationCenter.default.post(
+            name: ScreenCapturePermission.mayHaveChangedNotification, object: nil)
         AccessibilityPermission.rememberGrantIfTrusted()
         // The first launch holds the menu-bar features back until Accessibility
         // is granted; the user comes back from System Settings with it granted,
@@ -521,6 +528,37 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         lockItem.target = self
         menu.addItem(lockItem)
 
+        // Screen capture: PNG, animated GIF and editable SVG. The shortcuts are
+        // also handled globally by the key monitors, so they work while another
+        // app is frontmost.
+        let captureItem = NSMenuItem(title: "Capture", action: nil, keyEquivalent: "")
+        let captureMenu = NSMenu()
+        captureMenu.autoenablesItems = false
+        addCaptureMenuItem(
+            to: captureMenu, title: "Screenshot",
+            shortcut: CaptureShortcut.screenshot.current,
+            action: #selector(captureScreenshotFromMenu(_:)))
+        addCaptureMenuItem(
+            to: captureMenu, title: "Record GIF", shortcut: CaptureShortcut.gif.current,
+            action: #selector(recordGIFFromMenu(_:)))
+        addCaptureMenuItem(
+            to: captureMenu, title: "Screenshot as SVG",
+            shortcut: CaptureShortcut.svg.current,
+            action: #selector(captureSVGFromMenu(_:)))
+        captureMenu.addItem(NSMenuItem.separator())
+        let openCapturesItem = NSMenuItem(
+            title: "Open Captures Folder",
+            action: #selector(openCapturesFolderFromMenu(_:)), keyEquivalent: "")
+        openCapturesItem.target = self
+        captureMenu.addItem(openCapturesItem)
+        let screenRecordingItem = NSMenuItem(
+            title: "Screen Recording Settings\u{2026}",
+            action: #selector(openScreenRecordingSettingsFromMenu(_:)), keyEquivalent: "")
+        screenRecordingItem.target = self
+        captureMenu.addItem(screenRecordingItem)
+        captureItem.submenu = captureMenu
+        menu.addItem(captureItem)
+
         menu.addItem(NSMenuItem.separator())
 
         // Check for Updates…
@@ -649,6 +687,66 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         performUpdate()
     }
 
+    /// Adds one capture entry with the recorded shortcut's key equivalent, so
+    /// the menu documents the global chord. Non-character keys (arrows, F-keys)
+    /// cannot be menu key equivalents and are shown in the title instead.
+    private func addCaptureMenuItem(
+        to menu: NSMenu, title: String, shortcut: GlobalShortcut, action: Selector
+    ) {
+        let displayTitle =
+            shortcut.menuKeyEquivalent.isEmpty
+            ? "\(title) (\(shortcut.displayString))" : title
+        let item = NSMenuItem(
+            title: displayTitle, action: action, keyEquivalent: shortcut.menuKeyEquivalent)
+        if !shortcut.menuKeyEquivalent.isEmpty {
+            item.keyEquivalentModifierMask = shortcut.modifiers
+        }
+        item.target = self
+        menu.addItem(item)
+    }
+
+    @objc private func captureScreenshotFromMenu(_ sender: AnyObject?) {
+        captureFromMenu(.screenshot)
+    }
+
+    @objc private func recordGIFFromMenu(_ sender: AnyObject?) {
+        captureFromMenu(.gif)
+    }
+
+    @objc private func captureSVGFromMenu(_ sender: AnyObject?) {
+        captureFromMenu(.svg)
+    }
+
+    @objc private func openCapturesFolderFromMenu(_ sender: AnyObject?) {
+        try? FileManager.default.createDirectory(
+            at: CaptureSettings.folderURL, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(CaptureSettings.folderURL)
+    }
+
+    @objc private func openScreenRecordingSettingsFromMenu(_ sender: AnyObject?) {
+        ScreenCapturePermission.openSystemSettings()
+    }
+
+    /// Menu-triggered captures wait for the tracking loop to unwind and for the
+    /// panel to close, so the menu/panel do not appear in the image. Also used
+    /// by the panel's own gear menu (SwiftUI) below.
+    func captureFromMenu(_ kind: CaptureKind) {
+        if panel?.isVisible == true {
+            closePanel()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self else { return }
+            switch kind {
+            case .screenshot:
+                self.captureController.captureScreenshot()
+            case .gif:
+                self.captureController.recordGIF()
+            case .svg:
+                self.captureController.captureSVG()
+            }
+        }
+    }
+
     @objc private func lockScreenFromMenu(_ sender: AnyObject?) {
         // Let the menu's tracking loop unwind before an app-level cover appears.
         DispatchQueue.main.async { [weak self] in
@@ -662,7 +760,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func handleScreenLockShortcut(_ event: NSEvent) -> Bool {
         // While the Settings recorder is capturing a new chord, let the event
         // reach its local monitor instead of treating it as a lock request.
-        if ScreenLockShortcut.isRecording { return false }
+        if ShortcutRecorder.isAnyRecording { return false }
         guard ScreenLockShortcut.current.matches(event) else { return false }
 
         if screenLockController.isLocked {
@@ -672,6 +770,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in
             self?.screenLockController.lock()
         }
+        return true
+    }
+
+    /// The configured capture shortcuts (default ⌃⌥⌘S / ⌃⌥⌘G / ⌃⌥⌘V). The
+    /// lock's HID tap already swallows keys while locked, but the guard keeps
+    /// the intent explicit if a tap ever fails to install.
+    private func handleCaptureShortcut(_ event: NSEvent) -> Bool {
+        if ShortcutRecorder.isAnyRecording { return false }
+        guard !screenLockController.isLocked else { return false }
+
+        let action: (() -> Void)?
+        if CaptureShortcut.screenshot.current.matches(event) {
+            action = { [weak self] in self?.captureController.captureScreenshot() }
+        } else if CaptureShortcut.gif.current.matches(event) {
+            action = { [weak self] in self?.captureController.recordGIF() }
+        } else if CaptureShortcut.svg.current.matches(event) {
+            action = { [weak self] in self?.captureController.captureSVG() }
+        } else {
+            action = nil
+        }
+
+        guard let action else { return false }
+        DispatchQueue.main.async(execute: action)
         return true
     }
 

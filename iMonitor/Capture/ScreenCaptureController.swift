@@ -1,0 +1,289 @@
+//
+//  ScreenCaptureController.swift
+//  iMonitor
+//
+//  Captures the display under the pointer as PNG, animated GIF, or editable
+//  SVG. Stills and GIF frames come from CGDisplayCreateImage (through the
+//  Objective-C shim that keeps its deprecation warning out of Swift); SVG is
+//  built by SVGVectorizer. Screen Recording is a TCC permission, checked and
+//  requested here.
+//
+
+import AppKit
+import ImageIO
+import UniformTypeIdentifiers
+
+final class ScreenCaptureController {
+    private let queue = DispatchQueue(
+        label: "com.aresnasa.iMonitor.capture", qos: .userInitiated)
+
+    /// True from the start of a capture until its file is written (GIF: until
+    /// the recording and encoding finish). Read on the main thread.
+    private var isCapturing = false
+
+    // MARK: - Public actions
+
+    func captureScreenshot() {
+        captureStill(asSVG: false)
+    }
+
+    func captureSVG() {
+        captureStill(asSVG: true)
+    }
+
+    func recordGIF() {
+        guard !isCapturing else {
+            NSSound.beep()
+            return
+        }
+        guard requireScreenRecordingPermission() else { return }
+
+        isCapturing = true
+        play("Pop")
+
+        let display = targetDisplayID()
+        let fps = CaptureSettings.gifFramesPerSecond
+        let frameCount = max(1, Int((CaptureSettings.gifDuration * Double(fps)).rounded()))
+        let maxWidth = AppConfig.captureGIFMaximumWidth
+        let captureQueue = queue
+
+        captureQueue.async { [weak self] in
+            guard let self else { return }
+            var frames: [CGImage] = []
+            frames.reserveCapacity(frameCount)
+            var ticks = 0
+
+            let timer = DispatchSource.makeTimerSource(queue: captureQueue)
+            timer.schedule(
+                deadline: .now(),
+                repeating: .milliseconds(Int(1000.0 / Double(fps))),
+                leeway: .milliseconds(5))
+            timer.setEventHandler { [weak self] in
+                guard let self else {
+                    timer.cancel()
+                    return
+                }
+                ticks += 1
+                if let image = IMDisplayCreateImage(display) {
+                    frames.append(Self.downscaled(image, maxWidth: maxWidth))
+                }
+                if ticks >= frameCount {
+                    timer.cancel()
+                    self.finishGIF(frames: frames, fps: fps)
+                }
+            }
+            timer.resume()
+        }
+    }
+
+    // MARK: - Stills
+
+    private func captureStill(asSVG: Bool) {
+        guard !isCapturing else {
+            NSSound.beep()
+            return
+        }
+        guard requireScreenRecordingPermission() else { return }
+
+        isCapturing = true
+        play("Tink")
+
+        let display = targetDisplayID()
+        let kind = asSVG ? "Vector" : "Screenshot"
+        let fileExtension = asSVG ? "svg" : "png"
+        let url = destinationURL(kind: kind, extension: fileExtension)
+
+        queue.async { [weak self] in
+            guard let self else { return }
+            defer {
+                DispatchQueue.main.async { self.isCapturing = false }
+            }
+            guard let image = IMDisplayCreateImage(display) else {
+                self.reportFailure(
+                    "The display could not be captured. Check that iMonitor has the "
+                        + "Screen Recording permission, then try again.")
+                return
+            }
+
+            if asSVG {
+                let start = Date()
+                let svg = SVGVectorizer.render(image)
+                do {
+                    try svg.write(to: url, atomically: true, encoding: .utf8)
+                    let milliseconds = Int(Date().timeIntervalSince(start) * 1000)
+                    AppLogger.info(
+                        "Capture: SVG saved to \(url.path) (\(milliseconds) ms)")
+                } catch {
+                    self.reportFailure(
+                        "The SVG could not be written: \(error.localizedDescription)")
+                }
+            } else {
+                self.writePNG(image, to: url)
+            }
+        }
+    }
+
+    private func writePNG(_ image: CGImage, to url: URL) {
+        guard
+            let destination = CGImageDestinationCreateWithURL(
+                url as CFURL, UTType.png.identifier as CFString, 1, nil)
+        else {
+            reportFailure("The PNG encoder could not be created.")
+            return
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            reportFailure("The screenshot could not be written to \(url.path).")
+            return
+        }
+        AppLogger.info("Capture: PNG saved to \(url.path)")
+    }
+
+    // MARK: - GIF
+
+    private func finishGIF(frames: [CGImage], fps: Int) {
+        defer {
+            DispatchQueue.main.async { [weak self] in
+                self?.isCapturing = false
+                NSSound(named: NSSound.Name("Glass"))?.play()
+            }
+        }
+        guard !frames.isEmpty else {
+            reportFailure("No GIF frames could be captured.")
+            return
+        }
+
+        let url = destinationURL(kind: "Recording", extension: "gif")
+        guard
+            let destination = CGImageDestinationCreateWithURL(
+                url as CFURL, UTType.gif.identifier as CFString, frames.count, nil)
+        else {
+            reportFailure("The GIF encoder could not be created.")
+            return
+        }
+
+        let loop: [CFString: Any] = [kCGImagePropertyGIFLoopCount: 0]
+        CGImageDestinationSetProperties(
+            destination, [kCGImagePropertyGIFDictionary: loop] as CFDictionary)
+
+        let delay = 1.0 / Double(fps)
+        let frameProperties: [CFString: Any] = [
+            kCGImagePropertyGIFDictionary: [
+                kCGImagePropertyGIFDelayTime: delay,
+                kCGImagePropertyGIFUnclampedDelayTime: delay,
+            ]
+        ]
+        for frame in frames {
+            CGImageDestinationAddImage(destination, frame, frameProperties as CFDictionary)
+        }
+
+        guard CGImageDestinationFinalize(destination) else {
+            reportFailure("The GIF could not be written to \(url.path).")
+            return
+        }
+        AppLogger.info("Capture: GIF saved to \(url.path) (\(frames.count) frames)")
+    }
+
+    // MARK: - Permission, display, files
+
+    private func requireScreenRecordingPermission() -> Bool {
+        if ScreenCapturePermission.isGranted { return true }
+
+        // The TCC prompt and the Settings deep link need the app in front.
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        if ScreenCapturePermission.request() { return true }
+
+        let alert = NSAlert()
+        alert.messageText = "Screen Recording Permission Needed"
+        alert.informativeText = """
+            iMonitor needs the Screen Recording permission to capture the display.
+
+            Enable iMonitor under System Settings › Privacy & Security › Screen \
+            Recording. macOS may ask you to relaunch iMonitor after granting it.
+            """
+        alert.addButton(withTitle: "Open System Settings")
+        alert.addButton(withTitle: "Later")
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        if alert.runModal() == .alertFirstButtonReturn {
+            ScreenCapturePermission.openSystemSettings()
+        }
+        return false
+    }
+
+    /// The display containing the pointer, so the shortcut targets what the
+    /// user is looking at on a multi-monitor Mac.
+    private func targetDisplayID() -> CGDirectDisplayID {
+        let mouse = NSEvent.mouseLocation
+        for screen in NSScreen.screens where screen.frame.contains(mouse) {
+            if let number = screen.deviceDescription[
+                NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            {
+                return CGDirectDisplayID(number.uint32Value)
+            }
+        }
+        return CGMainDisplayID()
+    }
+
+    private func destinationURL(kind: String, extension fileExtension: String) -> URL {
+        let folder = CaptureSettings.folderURL
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        let base = "iMonitor \(kind) \(formatter.string(from: Date()))"
+
+        var url = folder.appendingPathComponent("\(base).\(fileExtension)")
+        var index = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = folder.appendingPathComponent("\(base) (\(index)).\(fileExtension)")
+            index += 1
+        }
+        return url
+    }
+
+    private func reportFailure(_ message: String) {
+        AppLogger.error("Capture: \(message)")
+        DispatchQueue.main.async {
+            NSSound.beep()
+            let alert = NSAlert()
+            alert.messageText = "Capture Failed"
+            alert.informativeText = message
+            alert.runModal()
+        }
+    }
+
+    private func play(_ name: String) {
+        DispatchQueue.main.async {
+            NSSound(named: NSSound.Name(name))?.play()
+        }
+    }
+
+    private static func downscaled(_ image: CGImage, maxWidth: Double) -> CGImage {
+        guard Double(image.width) > maxWidth else { return image }
+        let scale = maxWidth / Double(image.width)
+        let width = max(1, Int((Double(image.width) * scale).rounded()))
+        let height = max(1, Int((Double(image.height) * scale).rounded()))
+        guard
+            let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return image }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? image
+    }
+}

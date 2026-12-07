@@ -49,6 +49,19 @@ struct ContentView: View {
                     }) {
                         menuLabel("Lock Screen", systemName: "lock")
                     }
+                    Menu {
+                        Button(action: { AppDelegate.shared.captureFromMenu(.screenshot) }) {
+                            menuLabel("Screenshot", systemName: "camera")
+                        }
+                        Button(action: { AppDelegate.shared.captureFromMenu(.gif) }) {
+                            menuLabel("Record GIF", systemName: "record.circle")
+                        }
+                        Button(action: { AppDelegate.shared.captureFromMenu(.svg) }) {
+                            menuLabel("Screenshot as SVG", systemName: "square.on.circle")
+                        }
+                    } label: {
+                        menuLabel("Capture", systemName: "camera")
+                    }
                     Divider()
                     Button(action: { AppDelegate.shared.performUpdate() }) {
                         menuLabel("Check for Updates…", systemName: "arrow.clockwise")
@@ -64,7 +77,7 @@ struct ContentView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .help("Settings · Updates · Quit")
+                .help("Settings · Capture · Updates · Quit")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)

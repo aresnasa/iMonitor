@@ -6,4 +6,5 @@
 //  framework (see HiddenBar/HBNativeVisibilityShim.h).
 //
 
+#import "Capture/ScreenCaptureCompat.h"
 #import "HiddenBar/HBNativeVisibilityShim.h"
