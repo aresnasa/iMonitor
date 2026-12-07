@@ -546,11 +546,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             shortcut: CaptureShortcut.svg.current,
             action: #selector(captureSVGFromMenu(_:)))
         captureMenu.addItem(NSMenuItem.separator())
-        let openCapturesItem = NSMenuItem(
-            title: "Open Captures Folder",
+        let openScreenshotsItem = NSMenuItem(
+            title: "Open Screenshots Folder",
             action: #selector(openCapturesFolderFromMenu(_:)), keyEquivalent: "")
-        openCapturesItem.target = self
-        captureMenu.addItem(openCapturesItem)
+        openScreenshotsItem.target = self
+        captureMenu.addItem(openScreenshotsItem)
+        let openRecordingsItem = NSMenuItem(
+            title: "Open GIF & SVG Folder",
+            action: #selector(openRecordingFolderFromMenu(_:)), keyEquivalent: "")
+        openRecordingsItem.target = self
+        captureMenu.addItem(openRecordingsItem)
         let screenRecordingItem = NSMenuItem(
             title: "Screen Recording Settings\u{2026}",
             action: #selector(openScreenRecordingSettingsFromMenu(_:)), keyEquivalent: "")
@@ -722,8 +727,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // from here can be ignored, so let the loop unwind first.
         DispatchQueue.main.async {
             try? FileManager.default.createDirectory(
-                at: CaptureSettings.folderURL, withIntermediateDirectories: true)
-            NSWorkspace.shared.open(CaptureSettings.folderURL)
+                at: CaptureSettings.screenshotFolderURL, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(CaptureSettings.screenshotFolderURL)
+        }
+    }
+
+    @objc private func openRecordingFolderFromMenu(_ sender: AnyObject?) {
+        DispatchQueue.main.async {
+            try? FileManager.default.createDirectory(
+                at: CaptureSettings.recordingFolderURL, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(CaptureSettings.recordingFolderURL)
         }
     }
 

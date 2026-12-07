@@ -37,9 +37,28 @@ enum CaptureShortcut {
 }
 
 enum CaptureSettings {
-    /// Where captures go: the stored folder, or the user's Desktop.
-    static var folderURL: URL {
-        let stored = AppConfig.captureFolderPath
+    /// Where edited/immediate screenshots go.
+    static var screenshotFolderURL: URL {
+        resolvedFolderURL(AppConfig.captureScreenshotFolderPath)
+    }
+
+    /// Where GIF recordings and SVG exports go.
+    static var recordingFolderURL: URL {
+        resolvedFolderURL(AppConfig.captureRecordingFolderPath)
+    }
+
+    static var screenshotFolderDisplayPath: String {
+        (screenshotFolderURL.path as NSString).abbreviatingWithTildeInPath
+    }
+
+    static var recordingFolderDisplayPath: String {
+        (recordingFolderURL.path as NSString).abbreviatingWithTildeInPath
+    }
+
+    /// An override wins; otherwise the legacy single folder; otherwise the
+    /// user's Desktop.
+    private static func resolvedFolderURL(_ override: String) -> URL {
+        let stored = override.isEmpty ? AppConfig.captureFolderPath : override
         if !stored.isEmpty {
             let expanded = (stored as NSString).expandingTildeInPath
             return URL(fileURLWithPath: expanded, isDirectory: true)
@@ -47,11 +66,6 @@ enum CaptureSettings {
         return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Desktop", isDirectory: true)
-    }
-
-    /// Folder path as shown in Settings, abbreviated with `~` where possible.
-    static var folderDisplayPath: String {
-        (folderURL.path as NSString).abbreviatingWithTildeInPath
     }
 
     /// Recorded GIF length, clamped to the range the Settings stepper offers.

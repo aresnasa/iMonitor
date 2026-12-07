@@ -260,8 +260,10 @@ struct ShortcutField: View {
 /// is surfaced right where the shortcuts live.
 struct CaptureSettingsView: View {
     @State private var permissionGranted = ScreenCapturePermission.isGranted
-    @State private var folderDisplayPath = CaptureSettings.folderDisplayPath
+    @State private var screenshotFolderPath = CaptureSettings.screenshotFolderDisplayPath
+    @State private var recordingFolderPath = CaptureSettings.recordingFolderDisplayPath
     @AppStorage("captureGIFDuration") private var gifDuration = 5.0
+    @AppStorage("captureEditBeforeSaving") private var editBeforeSaving = true
 
     @StateObject private var screenshotRecorder = ShortcutRecorder(
         storage: CaptureShortcut.screenshot)
@@ -313,6 +315,11 @@ struct CaptureSettingsView: View {
                 ShortcutField(recorder: screenshotRecorder)
             }
 
+            Toggle("Edit before saving", isOn: $editBeforeSaving)
+                .font(.system(size: 11))
+                .toggleStyle(.switch)
+                .help("Open the markup and OCR editor after each screenshot")
+
             HStack(spacing: 6) {
                 Text("Animated GIF")
                     .font(.system(size: 11))
@@ -342,23 +349,28 @@ struct CaptureSettingsView: View {
             HStack(spacing: 6) {
                 Text("Save to")
                     .font(.system(size: 11))
-                Text(folderDisplayPath)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Change\u{2026}") { chooseFolder() }
-                    .controlSize(.small)
-                Button("Open") { openFolder() }
-                    .controlSize(.small)
+                Spacer()
             }
 
+            folderRow(
+                title: "Screenshots", path: screenshotFolderPath,
+                choose: { chooseFolder(screenshots: true) },
+                open: { openFolder(screenshots: true) })
+            folderRow(
+                title: "GIF & SVG", path: recordingFolderPath,
+                choose: { chooseFolder(screenshots: false) },
+                open: { openFolder(screenshots: false) })
+
             Text(
-                "Shortcuts capture the display under the pointer. PNG and SVG save "
-                    + "immediately; GIF records for the chosen length at 10 fps. SVG is a "
-                    + "posterized vector approximation: flat areas become editable "
-                    + "rectangles and fine text becomes blocky when zoomed in. Shortcuts "
+                "Shortcuts capture the display under the pointer. Screenshots open a "
+                    + "markup editor with rectangles, ellipses, lines, arrows, freehand, "
+                    + "text and three redaction styles (pixelate, blur, solid black), plus "
+                    + "OCR (Vision) to copy recognized text; turn off Edit before saving "
+                    + "for an immediate PNG. Screenshots and GIF/SVG have separate save "
+                    + "folders, both defaulting to the Desktop; Change\u{2026} persists any "
+                    + "folder you pick. GIF records for the chosen length at 10 fps; SVG "
+                    + "is a posterized vector approximation. Exported images contain only "
+                    + "pixels (no EXIF/GPS metadata) and redactions are baked in. Shortcuts "
                     + "need the same Accessibility grant as the lock; Screen Recording is "
                     + "required to read the display, and macOS may ask you to relaunch "
                     + "iMonitor after granting it."
@@ -389,22 +401,52 @@ struct CaptureSettingsView: View {
         svgRecorder.stop()
     }
 
-    private func chooseFolder() {
+    private func folderRow(
+        title: String, path: String,
+        choose: @escaping () -> Void, open: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 11))
+                .frame(width: 78, alignment: .leading)
+            Text(path)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Change\u{2026}", action: choose)
+                .controlSize(.small)
+            Button("Open", action: open)
+                .controlSize(.small)
+        }
+    }
+
+    private func chooseFolder(screenshots: Bool) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose"
-        panel.directoryURL = CaptureSettings.folderURL
+        panel.directoryURL =
+            screenshots
+            ? CaptureSettings.screenshotFolderURL : CaptureSettings.recordingFolderURL
         if panel.runModal() == .OK, let url = panel.url {
-            AppConfig.captureFolderPath = url.path
-            folderDisplayPath = CaptureSettings.folderDisplayPath
+            if screenshots {
+                AppConfig.captureScreenshotFolderPath = url.path
+            } else {
+                AppConfig.captureRecordingFolderPath = url.path
+            }
+            screenshotFolderPath = CaptureSettings.screenshotFolderDisplayPath
+            recordingFolderPath = CaptureSettings.recordingFolderDisplayPath
         }
     }
 
-    private func openFolder() {
-        let folder = CaptureSettings.folderURL
+    private func openFolder(screenshots: Bool) {
+        let folder =
+            screenshots
+            ? CaptureSettings.screenshotFolderURL : CaptureSettings.recordingFolderURL
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         NSWorkspace.shared.open(folder)
     }

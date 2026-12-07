@@ -111,13 +111,27 @@ enum AppConfig {
 
     // MARK: - Screen capture
 
-    /// Folder captures are written to. Empty means the user's Desktop.
+    /// Legacy single capture folder. Kept as the fallback for both kinds, so
+    /// a folder chosen before the per-kind split still applies.
     @UserDefaultsWrapper(key: "captureFolderPath", default: "")
     static var captureFolderPath: String
+
+    /// Per-kind destination overrides. Empty falls back to captureFolderPath,
+    /// which itself defaults to the user's Desktop.
+    @UserDefaultsWrapper(key: "captureScreenshotFolderPath", default: "")
+    static var captureScreenshotFolderPath: String
+
+    @UserDefaultsWrapper(key: "captureRecordingFolderPath", default: "")
+    static var captureRecordingFolderPath: String
 
     /// GIF recording length in seconds.
     @UserDefaultsWrapper(key: "captureGIFDuration", default: 5.0)
     static var captureGIFDuration: Double
+
+    /// Open the markup/OCR editor after a screenshot instead of writing the
+    /// PNG immediately.
+    @UserDefaultsWrapper(key: "captureEditBeforeSaving", default: true)
+    static var captureEditBeforeSaving: Bool
 
     static let captureGIFMinimumDuration: Double = 2
     static let captureGIFMaximumDuration: Double = 20

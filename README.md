@@ -109,7 +109,11 @@ usable.
 
 Global shortcuts capture the display containing the pointer:
 
-- **⌃⌥⌘S** — PNG screenshot.
+- **⌃⌥⌘S** — screenshot. Opens a markup editor with rectangles, ellipses,
+  lines, arrows, freehand, text and three redaction styles (pixelate, blur,
+  solid black), plus **OCR**: the text-recognition button runs the system Vision
+  engine and shows selectable text with **Copy Text**. Saving writes a PNG;
+  turn off **Edit before saving** under Settings for an immediate PNG.
 - **⌃⌥⌘G** — animated GIF at 10 fps (length configurable, 5 s by default).
 - **⌃⌥⌘V** — SVG: the image is quantized to a small palette and rebuilt from
   vector rectangles, so flat UI areas stay editable; fine text becomes blocky
@@ -118,11 +122,15 @@ Global shortcuts capture the display containing the pointer:
 All three shortcuts can be re-recorded under **Settings › Screen Capture**;
 they use the same Accessibility grant as the lock. The camera button in the
 panel header (and **Capture › Screenshot**) runs the same screenshot action
-without remembering the chord. Files go to `~/Desktop` by
-default (the folder is configurable) as
-`iMonitor Screenshot/Recording/Vector <date>.<ext>`. Capture needs the **Screen
+without remembering the chord. Screenshots and GIF/SVG have **separate save
+folders**, both defaulting to `~/Desktop` and both configurable under Settings
+(the chosen paths persist). Files are named
+`iMonitor Screenshot/Recording/Vector <date>.<ext>`. Exported images contain
+only pixels — no EXIF/GPS metadata is written — and redactions are baked into
+the PNG rather than left as removable overlays. Capture needs the **Screen
 Recording permission** (System Settings › Privacy & Security › Screen
 Recording); the Settings row and the Capture menu link straight to the pane.
+Screenshots open the markup/OCR editor by default; GIF and SVG save directly.
 GIF frames are downscaled to 900 px wide to keep files manageable.
 
 ## Requirements

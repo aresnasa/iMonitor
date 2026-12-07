@@ -11,6 +11,7 @@
 
 import AppKit
 import ImageIO
+import SwiftUI
 import UniformTypeIdentifiers
 
 final class ScreenCaptureController {
@@ -21,10 +22,22 @@ final class ScreenCaptureController {
     /// the recording and encoding finish). Read on the main thread.
     private var isCapturing = false
 
+    /// The markup editor, when open. Also blocks a second capture.
+    private var editorWindow: NSWindow?
+    private var previousApp: NSRunningApplication?
+
     // MARK: - Public actions
 
     func captureScreenshot() {
-        captureStill(asSVG: false)
+        guard editorWindow == nil else {
+            NSSound.beep()
+            return
+        }
+        if AppConfig.captureEditBeforeSaving {
+            captureForEditing()
+        } else {
+            captureStill(asSVG: false)
+        }
     }
 
     func captureSVG() {
@@ -32,7 +45,7 @@ final class ScreenCaptureController {
     }
 
     func recordGIF() {
-        guard !isCapturing else {
+        guard !isCapturing, editorWindow == nil else {
             NSSound.beep()
             return
         }
@@ -41,7 +54,7 @@ final class ScreenCaptureController {
         isCapturing = true
         play("Pop")
 
-        let display = targetDisplayID()
+        let display = displayID(for: targetScreen())
         let fps = CaptureSettings.gifFramesPerSecond
         let frameCount = max(1, Int((CaptureSettings.gifDuration * Double(fps)).rounded()))
         let maxWidth = AppConfig.captureGIFMaximumWidth
@@ -79,7 +92,7 @@ final class ScreenCaptureController {
     // MARK: - Stills
 
     private func captureStill(asSVG: Bool) {
-        guard !isCapturing else {
+        guard !isCapturing, editorWindow == nil else {
             NSSound.beep()
             return
         }
@@ -88,7 +101,7 @@ final class ScreenCaptureController {
         isCapturing = true
         play("Tink")
 
-        let display = targetDisplayID()
+        let display = displayID(for: targetScreen())
         let kind = asSVG ? "Vector" : "Screenshot"
         let fileExtension = asSVG ? "svg" : "png"
         let url = destinationURL(kind: kind, extension: fileExtension)
@@ -137,6 +150,120 @@ final class ScreenCaptureController {
             return
         }
         AppLogger.info("Capture: PNG saved to \(url.path)")
+    }
+
+    // MARK: - Markup / OCR editor
+
+    private func captureForEditing() {
+        guard !isCapturing, editorWindow == nil else {
+            NSSound.beep()
+            return
+        }
+        guard requireScreenRecordingPermission() else { return }
+
+        isCapturing = true
+        play("Tink")
+
+        let screen = targetScreen()
+        let display = displayID(for: screen)
+        queue.async { [weak self] in
+            guard let self else { return }
+            guard let image = IMDisplayCreateImage(display) else {
+                DispatchQueue.main.async {
+                    self.isCapturing = false
+                    self.reportFailure(
+                        "The display could not be captured. Check that iMonitor has the "
+                            + "Screen Recording permission, then try again.")
+                }
+                return
+            }
+            let pixelated = CaptureAnnotationRenderer.pixelatedImage(image)
+            let blurred = CaptureAnnotationRenderer.blurredImage(image)
+            DispatchQueue.main.async {
+                self.isCapturing = false
+                self.presentEditor(
+                    image: image, pixelated: pixelated, blurred: blurred, on: screen)
+            }
+        }
+    }
+
+    private func presentEditor(
+        image: CGImage, pixelated: CGImage?, blurred: CGImage?, on screen: NSScreen
+    ) {
+        guard editorWindow == nil else { return }
+        previousApp = NSWorkspace.shared.frontmostApplication
+
+        let view = CaptureEditorView(
+            image: image,
+            pixelatedImage: pixelated,
+            blurredImage: blurred,
+            onSave: { [weak self] flattened in
+                guard let self else { return }
+                let url = self.destinationURL(kind: "Screenshot", extension: "png")
+                self.writePNG(flattened, to: url)
+                self.closeEditor()
+            },
+            onCopy: { [weak self] flattened in
+                self?.copyToPasteboard(flattened)
+            },
+            onCancel: { [weak self] in
+                self?.closeEditor()
+            })
+
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = NSRect(origin: .zero, size: screen.frame.size)
+        hosting.autoresizingMask = [.width, .height]
+
+        let window = CaptureEditorWindow(
+            contentRect: screen.frame,
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false)
+        // Above the menu bar and Dock so the captured image is shown whole;
+        // still below system alerts and the screen lock's cover.
+        window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        window.isOpaque = true
+        window.backgroundColor = .black
+        window.hasShadow = false
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [
+            .canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle,
+        ]
+        window.contentView = hosting
+        window.setFrame(screen.frame, display: true)
+        window.makeKeyAndOrderFront(nil)
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        editorWindow = window
+    }
+
+    private func closeEditor() {
+        guard let window = editorWindow else { return }
+        window.orderOut(nil)
+        window.contentView = nil
+        window.close()
+        editorWindow = nil
+        if let previousApp,
+            previousApp.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        {
+            previousApp.activate(options: [.activateIgnoringOtherApps])
+        }
+        previousApp = nil
+    }
+
+    private func copyToPasteboard(_ image: CGImage) {
+        let representation = NSBitmapImageRep(cgImage: image)
+        guard let data = representation.representation(using: .png, properties: [:]) else {
+            reportFailure("The edited screenshot could not be encoded for the clipboard.")
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(data, forType: .png)
+        AppLogger.info("Capture: edited screenshot copied to the clipboard")
+        play("Tink")
     }
 
     // MARK: - GIF
@@ -220,20 +347,29 @@ final class ScreenCaptureController {
 
     /// The display containing the pointer, so the shortcut targets what the
     /// user is looking at on a multi-monitor Mac.
-    private func targetDisplayID() -> CGDirectDisplayID {
+    private func targetScreen() -> NSScreen {
         let mouse = NSEvent.mouseLocation
-        for screen in NSScreen.screens where screen.frame.contains(mouse) {
-            if let number = screen.deviceDescription[
-                NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            {
-                return CGDirectDisplayID(number.uint32Value)
-            }
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) {
+            return screen
+        }
+        return NSScreen.main ?? NSScreen.screens.first!
+    }
+
+    private func displayID(for screen: NSScreen) -> CGDirectDisplayID {
+        if let number = screen.deviceDescription[
+            NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        {
+            return CGDirectDisplayID(number.uint32Value)
         }
         return CGMainDisplayID()
     }
 
     private func destinationURL(kind: String, extension fileExtension: String) -> URL {
-        let folder = CaptureSettings.folderURL
+        // "Screenshot" covers edited and immediate PNGs; GIF recordings and
+        // SVG exports share the recording folder.
+        let folder =
+            kind == "Screenshot"
+            ? CaptureSettings.screenshotFolderURL : CaptureSettings.recordingFolderURL
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         let formatter = DateFormatter()
