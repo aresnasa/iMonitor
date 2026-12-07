@@ -3,68 +3,71 @@
 //  iMonitor
 //
 //  One overlay for the whole screenshot flow. The display is frozen once; the
-//  same window shows the dimmed area selection, then switches in place to the
-//  markup/OCR editor with the cropped image. No second window or second
-//  capture pass.
+//  same overlay selects the area and carries the complete markup toolbar in
+//  place (shapes, arrows, freehand, text, pixelate/blur/solid redaction, OCR,
+//  undo/copy and confirm), so a screenshot never switches to a separate editor
+//  scene.
 //
 
 import AppKit
 import SwiftUI
 
 final class CaptureSession: ObservableObject {
-    enum Phase: Equatable {
-        case selecting
-        case editing
-    }
-
-    @Published var phase: Phase = .selecting
-    @Published var croppedImage: CGImage?
-    @Published var pixelatedImage: CGImage?
-    @Published var blurredImage: CGImage?
+    /// Full-display redaction layers, generated on demand when a redaction
+    /// tool is chosen; the preview and the flattened export share them.
+    @Published var pixelatedFull: CGImage?
+    @Published var blurredFull: CGImage?
+    @Published var ocrText = ""
+    @Published var showOCR = false
+    @Published var isOCRRunning = false
+    @Published var showCopied = false
 
     let fullImage: CGImage
     let screen: NSScreen
-    let editAfter: Bool
+    /// Edit before saving: show the markup and OCR actions in the toolbar.
+    let quickActions: Bool
     let selection: CaptureSelectionModel
+    let markup = CaptureMarkupModel()
 
     init(
-        fullImage: CGImage, screen: NSScreen, editAfter: Bool,
+        fullImage: CGImage, screen: NSScreen, quickActions: Bool,
         selection: CaptureSelectionModel
     ) {
         self.fullImage = fullImage
         self.screen = screen
-        self.editAfter = editAfter
+        self.quickActions = quickActions
         self.selection = selection
     }
 }
 
 struct CaptureWorkspaceView: View {
     @ObservedObject var session: CaptureSession
+    let onOCR: () -> Void
+    let onCopy: () -> Void
+    let onConfirmSelection: () -> Void
     let onCancel: () -> Void
-    let onSave: (CGImage) -> Void
-    let onCopy: (CGImage) -> Void
+    let onRedactionLayersNeeded: () -> Void
 
     var body: some View {
-        ZStack {
-            if session.phase == .selecting {
-                CaptureSelectionView(
-                    image: session.fullImage,
-                    model: session.selection,
-                    onCancel: onCancel
-                )
-                .transition(.opacity)
-            } else if let image = session.croppedImage {
-                CaptureEditorView(
-                    image: image,
-                    pixelatedImage: session.pixelatedImage,
-                    blurredImage: session.blurredImage,
-                    onSave: onSave,
-                    onCopy: onCopy,
-                    onCancel: onCancel
-                )
-                .transition(.opacity)
+        CaptureSelectionView(
+            image: session.fullImage,
+            model: session.selection,
+            markup: session.markup,
+            redactionPixelated: session.pixelatedFull,
+            redactionBlurred: session.blurredFull,
+            showsQuickActions: session.quickActions,
+            isOCRRunning: session.isOCRRunning,
+            isCopied: session.showCopied,
+            onOCR: onOCR,
+            onCopy: onCopy,
+            onConfirm: onConfirmSelection,
+            onCancel: onCancel,
+            onRedactionLayersNeeded: onRedactionLayersNeeded
+        )
+        .sheet(isPresented: $session.showOCR) {
+            OCRResultView(text: session.ocrText) {
+                session.showOCR = false
             }
         }
-        .animation(.easeInOut(duration: 0.15), value: session.phase)
     }
 }

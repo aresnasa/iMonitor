@@ -318,7 +318,7 @@ struct CaptureSettingsView: View {
             Toggle("Edit before saving", isOn: $editBeforeSaving)
                 .font(.system(size: 11))
                 .toggleStyle(.switch)
-                .help("Open the markup and OCR editor after each screenshot")
+                .help("Show markup, OCR and redaction actions on the selection toolbar")
 
             HStack(spacing: 6) {
                 Text("Animated GIF")
@@ -362,18 +362,20 @@ struct CaptureSettingsView: View {
                 open: { openFolder(screenshots: false) })
 
             Text(
-                "Shortcuts capture the display under the pointer. Screenshots open a "
-                    + "markup editor with rectangles, ellipses, lines, arrows, freehand, "
-                    + "text and three redaction styles (pixelate, blur, solid black), plus "
-                    + "OCR (Vision) to copy recognized text; turn off Edit before saving "
-                    + "for an immediate PNG. Screenshots and GIF/SVG have separate save "
-                    + "folders, both defaulting to the Desktop; Change\u{2026} persists any "
-                    + "folder you pick. GIF records for the chosen length at 10 fps; SVG "
-                    + "is a posterized vector approximation. Exported images contain only "
-                    + "pixels (no EXIF/GPS metadata) and redactions are baked in. Shortcuts "
-                    + "need the same Accessibility grant as the lock; Screen Recording is "
-                    + "required to read the display, and macOS may ask you to relaunch "
-                    + "iMonitor after granting it."
+                "Shortcuts capture the display under the pointer. Drag to select an "
+                    + "area; the toolbar offers rectangles, ellipses, lines, arrows, "
+                    + "freehand, text, three redaction styles (pixelate, blur, solid "
+                    + "black), a colour picker, OCR (Vision), undo and copy, with Return "
+                    + "or the check button saving the selection. Turn off Edit before "
+                    + "saving to save an unmarked selection immediately. Screenshots and "
+                    + "GIF/SVG have separate save folders, both defaulting to the Desktop; "
+                    + "Change… persists any folder you pick. GIF records for the chosen "
+                    + "length at 10 fps; SVG is a posterized vector approximation. "
+                    + "Exported images contain only pixels (no EXIF/GPS metadata) and "
+                    + "redactions are baked in. Shortcuts need the same Accessibility "
+                    + "grant as the lock; Screen Recording is required to read the "
+                    + "display, and macOS may ask you to relaunch iMonitor after "
+                    + "granting it."
             )
             .font(.system(size: 9))
             .foregroundColor(.secondary)

@@ -22,12 +22,16 @@ final class ScreenCaptureController {
     /// the recording and encoding finish). Read on the main thread.
     private var isCapturing = false
 
-    /// The single capture overlay, when open (selection or editor phase).
+    /// The single capture overlay, when open, selecting a screenshot area.
     /// Also blocks a second capture.
     private var captureWindow: NSWindow?
     private var captureSession: CaptureSession?
     private var selectionMonitor: Any?
     private var previousApp: NSRunningApplication?
+    /// True between a drawing mouse-down inside the selection and its mouse-up;
+    /// the SwiftUI canvas owns those events.
+    private var isMarkupDragInFlight = false
+    private var isPreparingRedactionLayers = false
 
     // MARK: - Public actions
 
@@ -47,7 +51,7 @@ final class ScreenCaptureController {
 
         let screen = targetScreen()
         let display = displayID(for: screen)
-        let editAfter = AppConfig.captureEditBeforeSaving
+        let quickActions = AppConfig.captureEditBeforeSaving
 
         queue.async { [weak self] in
             guard let self else { return }
@@ -63,7 +67,7 @@ final class ScreenCaptureController {
             DispatchQueue.main.async {
                 self.isCapturing = false
                 self.presentWorkspace(
-                    fullImage: image, screen: screen, editAfter: editAfter)
+                    fullImage: image, screen: screen, quickActions: quickActions)
             }
         }
     }
@@ -183,28 +187,40 @@ final class ScreenCaptureController {
     // MARK: - Unified selection + editor overlay
 
     private func presentWorkspace(
-        fullImage: CGImage, screen: NSScreen, editAfter: Bool
+        fullImage: CGImage, screen: NSScreen, quickActions: Bool
     ) {
         guard captureWindow == nil else { return }
 
-        // The anchor is the pointer position when the overlay appears; moving
-        // the pointer (or dragging) resizes the box from there.
-        let selection = CaptureSelectionModel(initial: initialSelectionPoint(on: screen))
+        // The selection stays empty until the user presses the first corner,
+        // which is highlighted. Dragging from there shapes the box.
+        let selection = CaptureSelectionModel()
         let session = CaptureSession(
-            fullImage: fullImage, screen: screen, editAfter: editAfter,
+            fullImage: fullImage, screen: screen, quickActions: quickActions,
             selection: selection)
         captureSession = session
+        isMarkupDragInFlight = false
+        isPreparingRedactionLayers = false
 
         let view = CaptureWorkspaceView(
             session: session,
+            onOCR: { [weak self] in
+                guard let self, let session = self.captureSession else { return }
+                self.recognizeSelectionText(session: session)
+            },
+            onCopy: { [weak self] in
+                guard let self, let session = self.captureSession else { return }
+                self.copySelection(session: session)
+            },
+            onConfirmSelection: { [weak self] in
+                guard let self, let session = self.captureSession else { return }
+                self.confirmSelection(session: session)
+            },
             onCancel: { [weak self] in
                 self?.closeCaptureOverlay()
             },
-            onSave: { [weak self] flattened in
-                self?.saveEditedScreenshot(flattened)
-            },
-            onCopy: { [weak self] flattened in
-                self?.copyToPasteboard(flattened)
+            onRedactionLayersNeeded: { [weak self] in
+                guard let self, let session = self.captureSession else { return }
+                self.prepareRedactionLayers(session: session)
             })
 
         let hosting = NSHostingView(rootView: view)
@@ -239,28 +255,76 @@ final class ScreenCaptureController {
         installSelectionMonitor(window: window, session: session)
     }
 
-    /// Tracks the pointer while the selection phase is active. The monitor is
-    /// removed on confirm, so the editor phase receives normal events.
+    /// Tracks the pointer while the screenshot selection is open. The monitor
+    /// is removed when the overlay closes; events over the bottom action bar,
+    /// the drawing canvas, the text field and the OCR sheet are passed through
+    /// so their SwiftUI controls work.
     private func installSelectionMonitor(window: NSWindow, session: CaptureSession) {
         selectionMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]
+            matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]
         ) { [weak self] event in
-            guard let self, self.captureWindow === window,
-                session.phase == .selecting
-            else { return event }
+            guard let self, self.captureWindow === window else { return event }
+            // Sheets and the text field own their events while they are open.
+            if session.showOCR || session.markup.isTextEntryActive { return event }
 
             switch event.type {
-            case .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp:
-                session.selection.current = self.viewPoint(for: event, in: window)
-                if event.type == .leftMouseUp {
-                    // Let the monitor callback return before it is removed.
-                    DispatchQueue.main.async { self.confirmSelection(session: session) }
-                    return nil
+            case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
+                let point = self.viewPoint(for: event, in: window)
+                let hasSelection =
+                    session.selection.rect.map {
+                        $0.width >= 4 && $0.height >= 4
+                    } ?? false
+                if hasSelection,
+                    CaptureSelectionGeometry.actionBarRect(in: window.frame.size)
+                        .contains(point)
+                {
+                    return event
                 }
-                return event.type == .mouseMoved ? event : nil
+
+                // A markup drag is owned by the SwiftUI canvas until mouse-up.
+                if self.isMarkupDragInFlight {
+                    if event.type == .leftMouseUp {
+                        self.isMarkupDragInFlight = false
+                    }
+                    return event
+                }
+
+                // Inside the selection, an active drawing tool paints instead
+                // of moving the box; handles still resize it.
+                if session.markup.tool != nil, hasSelection,
+                    session.selection.contains(point),
+                    !session.selection.isHandleHit(point)
+                {
+                    if event.type == .leftMouseDown {
+                        self.isMarkupDragInFlight = true
+                    }
+                    return event
+                }
+
+                // Pressing outside the box starts a new selection; the old
+                // annotations refer to the previous area.
+                if event.type == .leftMouseDown, hasSelection,
+                    !session.selection.contains(point)
+                {
+                    session.markup.clearAnnotations()
+                }
+
+                switch event.type {
+                case .leftMouseDown:
+                    session.selection.mouseDown(at: point, in: window.frame.size)
+                case .leftMouseDragged:
+                    session.selection.mouseDragged(to: point, in: window.frame.size)
+                default:
+                    session.selection.mouseUp(at: point, in: window.frame.size)
+                }
+                return nil
             case .keyDown:
                 if event.keyCode == 53 {  // Esc
                     DispatchQueue.main.async { self.closeCaptureOverlay() }
+                    return nil
+                }
+                if event.keyCode == 36 || event.keyCode == 76 {  // Return / keypad Enter
+                    DispatchQueue.main.async { self.confirmSelection(session: session) }
                     return nil
                 }
                 return event
@@ -277,16 +341,6 @@ final class ScreenCaptureController {
         }
     }
 
-    /// Pointer position at overlay time, converted to top-left view points.
-    private func initialSelectionPoint(on screen: NSScreen) -> CGPoint {
-        let mouse = NSEvent.mouseLocation
-        let localX = mouse.x - screen.frame.minX
-        let localTopY = screen.frame.height - (mouse.y - screen.frame.minY)
-        return CGPoint(
-            x: min(max(0, localX), screen.frame.width),
-            y: min(max(0, localTopY), screen.frame.height))
-    }
-
     /// Mouse event position in the overlay's top-left view coordinates.
     private func viewPoint(for event: NSEvent, in window: NSWindow) -> CGPoint {
         let point = event.locationInWindow
@@ -297,21 +351,32 @@ final class ScreenCaptureController {
     }
 
     private func confirmSelection(session: CaptureSession) {
-        guard session.phase == .selecting else { return }
-        let rect = CaptureSelectionGeometry.normalizedRect(
-            session.selection.start, session.selection.current, in: session.screen.frame.size)
-        guard rect.width >= 4, rect.height >= 4 else { return }
-        finishSelection(rect, session: session)
+        guard let image = renderedSelection(session: session) else { return }
+        play("Glass")
+        saveScreenshotAndClose(image)
     }
 
-    /// Crops the one frozen image and either saves it or switches the same
-    /// overlay to the editor. No second window and no second screen capture.
-    private func finishSelection(_ rect: CGRect, session: CaptureSession) {
-        removeSelectionMonitor()
+    private func copySelection(session: CaptureSession) {
+        guard let image = renderedSelection(session: session) else { return }
+        let representation = NSBitmapImageRep(cgImage: image)
+        guard let data = representation.representation(using: .png, properties: [:]) else {
+            reportFailure("The selection could not be encoded for the clipboard.")
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(data, forType: .png)
+        play("Tink")
+        session.showCopied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak session] in
+            session?.showCopied = false
+        }
+    }
 
+    /// The selection as image pixels inside the one frozen display image.
+    private func pixelRect(for rect: CGRect, session: CaptureSession) -> CGRect {
         let scaleX = CGFloat(session.fullImage.width) / session.screen.frame.width
         let scaleY = CGFloat(session.fullImage.height) / session.screen.frame.height
-        let pixelRect = CGRect(
+        return CGRect(
             x: rect.minX * scaleX,
             y: rect.minY * scaleY,
             width: rect.width * scaleX,
@@ -320,40 +385,103 @@ final class ScreenCaptureController {
             CGRect(
                 x: 0, y: 0,
                 width: session.fullImage.width, height: session.fullImage.height))
-
-        guard pixelRect.width >= 1, pixelRect.height >= 1,
-            let cropped = session.fullImage.cropping(to: pixelRect)
-        else {
-            closeCaptureOverlay()
-            return
-        }
-
-        play("Glass")
-
-        guard session.editAfter else {
-            let url = destinationURL(kind: "Screenshot", extension: "png")
-            queue.async { [weak self] in
-                self?.writePNG(cropped, to: url)
-                DispatchQueue.main.async { self?.closeCaptureOverlay() }
-            }
-            return
-        }
-
-        session.pixelatedImage = CaptureAnnotationRenderer.pixelatedImage(cropped)
-        session.blurredImage = CaptureAnnotationRenderer.blurredImage(cropped)
-        session.croppedImage = cropped
-        session.phase = .editing
-        NSCursor.arrow.set()
     }
 
-    private func saveEditedScreenshot(_ image: CGImage) {
+    private func croppedSelection(session: CaptureSession) -> CGImage? {
+        guard let rect = session.selection.rect, rect.width >= 4, rect.height >= 4 else {
+            return nil
+        }
+        let cropRect = pixelRect(for: rect, session: session)
+        guard cropRect.width >= 1, cropRect.height >= 1 else { return nil }
+        return session.fullImage.cropping(to: cropRect)
+    }
+
+    /// The cropped selection with every annotation baked in. Redaction layers
+    /// are generated on demand if the export happens before they finished
+    /// loading.
+    private func renderedSelection(session: CaptureSession) -> CGImage? {
+        guard let rect = session.selection.rect, rect.width >= 4, rect.height >= 4 else {
+            return nil
+        }
+        let cropRect = pixelRect(for: rect, session: session)
+        guard cropRect.width >= 1, cropRect.height >= 1 else { return nil }
+
+        let annotations = session.markup.annotations
+        guard !annotations.isEmpty else {
+            return session.fullImage.cropping(to: cropRect)
+        }
+
+        let needsPixelate = annotations.contains { $0.kind == .pixelate }
+        let needsBlur = annotations.contains { $0.kind == .blur }
+        let pixelated =
+            needsPixelate
+            ? (session.pixelatedFull
+                ?? CaptureAnnotationRenderer.pixelatedImage(session.fullImage))
+            : session.pixelatedFull
+        let blurred =
+            needsBlur
+            ? (session.blurredFull
+                ?? CaptureAnnotationRenderer.blurredImage(session.fullImage))
+            : session.blurredFull
+
+        guard
+            let flattened = CaptureAnnotationRenderer.flatten(
+                image: session.fullImage,
+                pixelated: pixelated,
+                blurred: blurred,
+                frame: nil,
+                annotations: annotations)
+        else { return nil }
+        return flattened.cropping(to: cropRect)
+    }
+
+    /// OCR runs on the selection; the result opens in the sheet.
+    private func recognizeSelectionText(session: CaptureSession) {
+        guard !session.isOCRRunning, let cropped = croppedSelection(session: session) else {
+            return
+        }
+        session.isOCRRunning = true
+        ScreenshotOCR.recognizeText(in: cropped) { [weak session] text in
+            guard let session else { return }
+            session.isOCRRunning = false
+            session.ocrText = text ?? "No text was recognized."
+            session.showOCR = true
+        }
+    }
+
+    /// Generates the full-display redaction layers the first time a redaction
+    /// tool is chosen, off the main thread so the toolbar stays responsive.
+    private func prepareRedactionLayers(session: CaptureSession) {
+        guard session.pixelatedFull == nil || session.blurredFull == nil,
+            !isPreparingRedactionLayers
+        else { return }
+        isPreparingRedactionLayers = true
+        let image = session.fullImage
+        queue.async { [weak self, weak session] in
+            let pixelated = CaptureAnnotationRenderer.pixelatedImage(image)
+            let blurred = CaptureAnnotationRenderer.blurredImage(image)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard self.captureSession === session else { return }
+                self.isPreparingRedactionLayers = false
+                session?.pixelatedFull = pixelated
+                session?.blurredFull = blurred
+            }
+        }
+    }
+
+    private func saveScreenshotAndClose(_ image: CGImage) {
         let url = destinationURL(kind: "Screenshot", extension: "png")
-        writePNG(image, to: url)
-        closeCaptureOverlay()
+        queue.async { [weak self] in
+            self?.writePNG(image, to: url)
+            DispatchQueue.main.async { self?.closeCaptureOverlay() }
+        }
     }
 
     private func closeCaptureOverlay() {
         removeSelectionMonitor()
+        isMarkupDragInFlight = false
+        isPreparingRedactionLayers = false
         captureSession = nil
         guard let window = captureWindow else {
             restorePreviousApp()
@@ -373,17 +501,6 @@ final class ScreenCaptureController {
             previousApp.activate(options: [.activateIgnoringOtherApps])
         }
         previousApp = nil
-    }
-    private func copyToPasteboard(_ image: CGImage) {
-        let representation = NSBitmapImageRep(cgImage: image)
-        guard let data = representation.representation(using: .png, properties: [:]) else {
-            reportFailure("The edited screenshot could not be encoded for the clipboard.")
-            return
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setData(data, forType: .png)
-        AppLogger.info("Capture: edited screenshot copied to the clipboard")
-        play("Tink")
     }
 
     // MARK: - GIF

@@ -128,8 +128,8 @@ enum AppConfig {
     @UserDefaultsWrapper(key: "captureGIFDuration", default: 5.0)
     static var captureGIFDuration: Double
 
-    /// Open the markup/OCR editor after a screenshot instead of writing the
-    /// PNG immediately.
+    /// Show the OCR and blur-redaction actions on the screenshot selection
+    /// toolbar instead of saving the selection immediately.
     @UserDefaultsWrapper(key: "captureEditBeforeSaving", default: true)
     static var captureEditBeforeSaving: Bool
 
