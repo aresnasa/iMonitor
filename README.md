@@ -109,11 +109,13 @@ usable.
 
 Global shortcuts capture the display containing the pointer:
 
-- **⌃⌥⌘S** — screenshot. Opens a markup editor with rectangles, ellipses,
-  lines, arrows, freehand, text and three redaction styles (pixelate, blur,
-  solid black), plus **OCR**: the text-recognition button runs the system Vision
-  engine and shows selectable text with **Copy Text**. Saving writes a PNG;
-  turn off **Edit before saving** under Settings for an immediate PNG.
+- **⌃⌥⌘S** — screenshot. The display dims; drag a rectangle to highlight the
+  area to capture (Esc cancels), and the crop opens a markup editor with
+  rectangles, ellipses, lines, arrows, freehand, text, three redaction styles
+  (pixelate, blur, solid black), a **colored frame** toggle for a border around
+  the whole image, plus **OCR**: the text-recognition button runs the system
+  Vision engine and shows selectable text with **Copy Text**. Saving writes a
+  PNG; turn off **Edit before saving** under Settings for an immediate crop.
 - **⌃⌥⌘G** — animated GIF at 10 fps (length configurable, 5 s by default).
 - **⌃⌥⌘V** — SVG: the image is quantized to a small palette and rebuilt from
   vector rectangles, so flat UI areas stay editable; fine text becomes blocky
@@ -130,8 +132,10 @@ only pixels — no EXIF/GPS metadata is written — and redactions are baked int
 the PNG rather than left as removable overlays. Capture needs the **Screen
 Recording permission** (System Settings › Privacy & Security › Screen
 Recording); the Settings row and the Capture menu link straight to the pane.
-Screenshots open the markup/OCR editor by default; GIF and SVG save directly.
-GIF frames are downscaled to 900 px wide to keep files manageable.
+Screenshots first show the area-selection overlay (the rest of the display dims,
+and the selection stays highlighted), then open the markup/OCR editor; GIF and
+SVG save directly. GIF frames are downscaled to 900 px wide to keep files
+manageable.
 
 ## Requirements
 

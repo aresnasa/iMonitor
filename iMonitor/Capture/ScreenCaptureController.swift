@@ -24,19 +24,46 @@ final class ScreenCaptureController {
 
     /// The markup editor, when open. Also blocks a second capture.
     private var editorWindow: NSWindow?
+    /// The area-selection overlay, when open.
+    private var selectionWindow: NSWindow?
     private var previousApp: NSRunningApplication?
 
     // MARK: - Public actions
 
+    /// Screenshots first show an area-selection overlay (dimmed outside, clear
+    /// inside). The cropped selection then opens the editor, or saves directly
+    /// when Edit before saving is off.
     func captureScreenshot() {
-        guard editorWindow == nil else {
+        guard !isCapturing, editorWindow == nil, selectionWindow == nil else {
             NSSound.beep()
             return
         }
-        if AppConfig.captureEditBeforeSaving {
-            captureForEditing()
-        } else {
-            captureStill(asSVG: false)
+        guard requireScreenRecordingPermission() else { return }
+
+        isCapturing = true
+        play("Tink")
+        previousApp = NSWorkspace.shared.frontmostApplication
+
+        let screen = targetScreen()
+        let display = displayID(for: screen)
+        let editAfter = AppConfig.captureEditBeforeSaving
+
+        queue.async { [weak self] in
+            guard let self else { return }
+            guard let image = IMDisplayCreateImage(display) else {
+                DispatchQueue.main.async {
+                    self.isCapturing = false
+                    self.reportFailure(
+                        "The display could not be captured. Check that iMonitor has the "
+                            + "Screen Recording permission, then try again.")
+                }
+                return
+            }
+            DispatchQueue.main.async {
+                self.isCapturing = false
+                self.presentSelection(
+                    fullImage: image, screen: screen, editAfter: editAfter)
+            }
         }
     }
 
@@ -45,7 +72,7 @@ final class ScreenCaptureController {
     }
 
     func recordGIF() {
-        guard !isCapturing, editorWindow == nil else {
+        guard !isCapturing, editorWindow == nil, selectionWindow == nil else {
             NSSound.beep()
             return
         }
@@ -92,7 +119,7 @@ final class ScreenCaptureController {
     // MARK: - Stills
 
     private func captureStill(asSVG: Bool) {
-        guard !isCapturing, editorWindow == nil else {
+        guard !isCapturing, editorWindow == nil, selectionWindow == nil else {
             NSSound.beep()
             return
         }
@@ -152,46 +179,128 @@ final class ScreenCaptureController {
         AppLogger.info("Capture: PNG saved to \(url.path)")
     }
 
-    // MARK: - Markup / OCR editor
+    // MARK: - Area selection
 
-    private func captureForEditing() {
-        guard !isCapturing, editorWindow == nil else {
-            NSSound.beep()
+    private func presentSelection(
+        fullImage: CGImage, screen: NSScreen, editAfter: Bool
+    ) {
+        guard selectionWindow == nil else { return }
+
+        let view = CaptureSelectionView(
+            image: fullImage,
+            onSelected: { [weak self] rect in
+                self?.finishSelection(
+                    rect, fullImage: fullImage, screen: screen, editAfter: editAfter)
+            },
+            onCancel: { [weak self] in
+                self?.cancelSelection()
+            })
+
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = NSRect(origin: .zero, size: screen.frame.size)
+        hosting.autoresizingMask = [.width, .height]
+
+        let window = CaptureSelectionWindow(
+            contentRect: screen.frame,
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false)
+        window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        window.isOpaque = true
+        window.backgroundColor = .black
+        window.hasShadow = false
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [
+            .canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle,
+        ]
+        window.contentView = hosting
+        window.setFrame(screen.frame, display: true)
+        window.makeKeyAndOrderFront(nil)
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        selectionWindow = window
+        NSCursor.crosshair.set()
+    }
+
+    /// Converts the view-point selection to image pixels and either opens the
+    /// editor or saves the cropped PNG.
+    private func finishSelection(
+        _ rect: CGRect, fullImage: CGImage, screen: NSScreen, editAfter: Bool
+    ) {
+        dismissSelection()
+
+        let scaleX = CGFloat(fullImage.width) / screen.frame.width
+        let scaleY = CGFloat(fullImage.height) / screen.frame.height
+        let pixelRect = CGRect(
+            x: rect.minX * scaleX,
+            y: rect.minY * scaleY,
+            width: rect.width * scaleX,
+            height: rect.height * scaleY
+        ).integral.intersection(
+            CGRect(x: 0, y: 0, width: fullImage.width, height: fullImage.height))
+
+        guard pixelRect.width >= 1, pixelRect.height >= 1,
+            let cropped = fullImage.cropping(to: pixelRect)
+        else {
+            restorePreviousApp()
             return
         }
-        guard requireScreenRecordingPermission() else { return }
 
-        isCapturing = true
-        play("Tink")
+        play("Glass")
 
-        let screen = targetScreen()
-        let display = displayID(for: screen)
-        queue.async { [weak self] in
-            guard let self else { return }
-            guard let image = IMDisplayCreateImage(display) else {
+        if editAfter {
+            queue.async { [weak self] in
+                guard let self else { return }
+                let pixelated = CaptureAnnotationRenderer.pixelatedImage(cropped)
+                let blurred = CaptureAnnotationRenderer.blurredImage(cropped)
                 DispatchQueue.main.async {
-                    self.isCapturing = false
-                    self.reportFailure(
-                        "The display could not be captured. Check that iMonitor has the "
-                            + "Screen Recording permission, then try again.")
+                    self.presentEditor(
+                        image: cropped, pixelated: pixelated, blurred: blurred, on: screen)
                 }
-                return
             }
-            let pixelated = CaptureAnnotationRenderer.pixelatedImage(image)
-            let blurred = CaptureAnnotationRenderer.blurredImage(image)
-            DispatchQueue.main.async {
-                self.isCapturing = false
-                self.presentEditor(
-                    image: image, pixelated: pixelated, blurred: blurred, on: screen)
+        } else {
+            let url = destinationURL(kind: "Screenshot", extension: "png")
+            queue.async { [weak self] in
+                self?.writePNG(cropped, to: url)
+                DispatchQueue.main.async { self?.restorePreviousApp() }
             }
         }
     }
+
+    private func dismissSelection() {
+        guard let window = selectionWindow else { return }
+        window.orderOut(nil)
+        window.contentView = nil
+        window.close()
+        selectionWindow = nil
+    }
+
+    private func cancelSelection() {
+        dismissSelection()
+        restorePreviousApp()
+    }
+
+    private func restorePreviousApp() {
+        if let previousApp,
+            previousApp.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        {
+            previousApp.activate(options: [.activateIgnoringOtherApps])
+        }
+        previousApp = nil
+    }
+
+    // MARK: - Markup / OCR editor
 
     private func presentEditor(
         image: CGImage, pixelated: CGImage?, blurred: CGImage?, on screen: NSScreen
     ) {
         guard editorWindow == nil else { return }
-        previousApp = NSWorkspace.shared.frontmostApplication
+        if previousApp == nil {
+            previousApp = NSWorkspace.shared.frontmostApplication
+        }
 
         let view = CaptureEditorView(
             image: image,
@@ -246,12 +355,7 @@ final class ScreenCaptureController {
         window.contentView = nil
         window.close()
         editorWindow = nil
-        if let previousApp,
-            previousApp.processIdentifier != ProcessInfo.processInfo.processIdentifier
-        {
-            previousApp.activate(options: [.activateIgnoringOtherApps])
-        }
-        previousApp = nil
+        restorePreviousApp()
     }
 
     private func copyToPasteboard(_ image: CGImage) {

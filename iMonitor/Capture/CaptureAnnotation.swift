@@ -120,6 +120,7 @@ enum CaptureAnnotationRenderer {
         image: CGImage,
         pixelated: CGImage?,
         blurred: CGImage?,
+        frame: (color: NSColor, width: CGFloat)?,
         annotations: [CaptureAnnotation]
     ) -> CGImage? {
         let width = image.width
@@ -152,6 +153,18 @@ enum CaptureAnnotationRenderer {
             draw(
                 annotation, imageHeight: CGFloat(height), pixelated: pixelated,
                 blurred: blurred)
+        }
+
+        if let frame, frame.width > 0 {
+            let inset = frame.width / 2
+            let rect = NSRect(
+                x: inset, y: inset,
+                width: CGFloat(width) - frame.width,
+                height: CGFloat(height) - frame.width)
+            frame.color.setStroke()
+            let path = NSBezierPath(rect: rect)
+            path.lineWidth = frame.width
+            path.stroke()
         }
         return representation.cgImage
     }

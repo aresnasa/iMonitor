@@ -31,6 +31,7 @@ struct CaptureEditorView: View {
     @State private var showOCR = false
     @State private var isOCRRunning = false
     @State private var copied = false
+    @State private var frameEnabled = false
     @State private var textPromptPoint: CGPoint?
     @State private var textDraft = ""
     @FocusState private var textFieldFocused: Bool
@@ -66,6 +67,9 @@ struct CaptureEditorView: View {
     private var lineWidth: CGFloat { max(4, CGFloat(image.width) / 500) }
 
     private var fontSize: CGFloat { max(20, CGFloat(image.height) / 45) }
+
+    /// Colored border width in image pixels; scales with the capture.
+    private var frameWidth: CGFloat { max(6, CGFloat(image.width) / 300) }
 
     var body: some View {
         GeometryReader { geometry in
@@ -132,6 +136,14 @@ struct CaptureEditorView: View {
                 }
                 if let draft {
                     draw(draft, in: &context, size: size, scale: scale)
+                }
+                if frameEnabled {
+                    let width = frameWidth * scale
+                    let inset = width / 2
+                    let rect = CGRect(origin: .zero, size: size)
+                        .insetBy(dx: inset, dy: inset)
+                    context.stroke(
+                        Path(rect), with: .color(Color(nsColor: color)), lineWidth: width)
                 }
             }
             .frame(width: displaySize.width, height: displaySize.height)
@@ -319,6 +331,26 @@ struct CaptureEditorView: View {
 
             Divider().frame(height: 20)
 
+            Button {
+                frameEnabled.toggle()
+            } label: {
+                Image(systemName: "square.dashed")
+                    .font(.system(size: 15))
+                    .frame(width: 28, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(
+                                frameEnabled
+                                    ? Color.accentColor.opacity(0.18) : Color.clear)
+                    )
+                    .foregroundColor(frameEnabled ? .accentColor : .primary)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Colored frame around the image (uses the annotation color)")
+
+            Divider().frame(height: 20)
+
             if isOCRRunning {
                 ProgressView()
                     .controlSize(.small)
@@ -475,6 +507,7 @@ struct CaptureEditorView: View {
     private func flattenedImage() -> CGImage? {
         CaptureAnnotationRenderer.flatten(
             image: image, pixelated: pixelatedImage, blurred: blurredImage,
+            frame: frameEnabled ? (color: color, width: frameWidth) : nil,
             annotations: annotations)
     }
 

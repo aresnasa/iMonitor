@@ -22,6 +22,7 @@
 		27EE9A063832588FD8528A98 /* MenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 733E532228253D04BA91E966 /* MenuItem.swift */; };
 		2E543723371D4B393F4B5748 /* UpdateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC384FC1089FC41B02040979 /* UpdateManager.swift */; };
 		3409204EA75E445FC012EBBE /* StatusBarIconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B892AD57B6F0C2E9D9B2229E /* StatusBarIconView.swift */; };
+		3484B68D5D14C7934E1A0DFA /* CaptureSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A80BDB9488B9C729E75517C /* CaptureSelection.swift */; };
 		36E6167DE860B3997592CE3C /* CaptureAnnotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26FC07D38ECECAF9DF753D57 /* CaptureAnnotation.swift */; };
 		3AC177B497FB429C5271E2FF /* StatusDataModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24BD785E69FC443A189BD9EB /* StatusDataModel.swift */; };
 		3DA070CC76C2C79EA3E2FE93 /* AppLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84EFC1D42659D5C8F8F609CA /* AppLogger.swift */; };
@@ -114,6 +115,7 @@
 		853CDB1CDC7C6CA1DC983381 /* ScreenLockShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenLockShortcut.swift; sourceTree = "<group>"; };
 		87B7A305A12CD0B61379DA86 /* ScreenLockTouchID.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenLockTouchID.swift; sourceTree = "<group>"; };
 		891220288F0BA48E7EAB8BB5 /* ScreenLockPasswordEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenLockPasswordEditor.swift; sourceTree = "<group>"; };
+		8A80BDB9488B9C729E75517C /* CaptureSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSelection.swift; sourceTree = "<group>"; };
 		8B588EA33C2E793496B1D147 /* SystemItemClickForwarder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemItemClickForwarder.swift; sourceTree = "<group>"; };
 		8D93416FD87367FD9E3DC73A /* OverflowRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverflowRowView.swift; sourceTree = "<group>"; };
 		980E207389416142CAA901A4 /* ScreenCapturePermission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCapturePermission.swift; sourceTree = "<group>"; };
@@ -156,6 +158,7 @@
 			children = (
 				26FC07D38ECECAF9DF753D57 /* CaptureAnnotation.swift */,
 				D0757F189E0E5538F0066362 /* CaptureEditor.swift */,
+				8A80BDB9488B9C729E75517C /* CaptureSelection.swift */,
 				0FC3BEE0069D2930A1F0FF82 /* ScreenCaptureCompat.h */,
 				CDFB079DC6ED8E4B13127C77 /* ScreenCaptureCompat.m */,
 				B4B03191DD503E55FA589140 /* ScreenCaptureController.swift */,
@@ -379,6 +382,7 @@
 				3DA070CC76C2C79EA3E2FE93 /* AppLogger.swift in Sources */,
 				36E6167DE860B3997592CE3C /* CaptureAnnotation.swift in Sources */,
 				144FE790149DEE952C4C0FAA /* CaptureEditor.swift in Sources */,
+				3484B68D5D14C7934E1A0DFA /* CaptureSelection.swift in Sources */,
 				8C0BE0E4FEE503F972988EAD /* CaptureSettings.swift in Sources */,
 				C298BD2EE61F5FB5771406CB /* ContentView.swift in Sources */,
 				17CFD01612513DE057781C5D /* ExpandCollapseAction.swift in Sources */,
