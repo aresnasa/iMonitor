@@ -7,7 +7,6 @@ struct ContentView: View {
     @ObservedObject var themeModel = SharedStore.themeModel
     @ObservedObject var globalModel = SharedStore.globalModel
     @ObservedObject var ipViewModel = SharedStore.ipListViewModel
-    @State private var showSettings = false
     let appVersion = Bundle.main.infoDictionary!["CFBundleShortVersionString"] as! String
 
     var body: some View {
@@ -44,10 +43,8 @@ struct ContentView: View {
                 // satisfying the "click gear in top-right to update" requirement
                 // without adding a separate button.
                 Menu {
-                    Button(action: { showSettings.toggle() }) {
-                        menuLabel(
-                            showSettings ? "Hide Settings" : "Settings",
-                            systemName: showSettings ? "gearshape.fill" : "gearshape")
+                    Button(action: { AppDelegate.shared.openSettingsWindow() }) {
+                        menuLabel("Settings…", systemName: "gearshape")
                     }
                     Divider()
                     Button(action: {
@@ -82,7 +79,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: settingsIconName)
                         .font(.system(size: 12))
-                        .foregroundColor(showSettings ? .accentColor : .secondary)
+                        .foregroundColor(.secondary)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
@@ -92,20 +89,6 @@ struct ContentView: View {
             .padding(.vertical, 8)
 
             Divider()
-
-            if showSettings {
-                // The settings pane is tall (theme, resource columns, the whole
-                // Menu Bar section). Left unconstrained it takes the panel's
-                // entire height and pushes the CPU/MEM/GPU overview and the
-                // process list below the window. Give it a bounded, scrollable
-                // slice so those stay visible.
-                ScrollView(.vertical, showsIndicators: true) {
-                    SettingsView()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 420)
-                Divider()
-            }
 
             // System overview
             VStack(spacing: 6) {
@@ -260,20 +243,7 @@ struct ContentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color("ContentBGColor"))
-        // The menu-bar menus (gear menu, hidden-bar menu) can ask for the
-        // settings section without knowing the panel's current state. Both
-        // mean "open it", so this is idempotent rather than a toggle: the
-        // section state survives the panel being closed, and a blind toggle
-        // could hide it instead.
-        .onReceive(
-            NotificationCenter.default.publisher(for: ContentView.showSettingsNotification)
-        ) { _ in
-            showSettings = true
-        }
     }
-
-    /// Posted by the menu-bar menus to open the settings section.
-    static let showSettingsNotification = Notification.Name("iMonitorShowSettings")
 
     private var settingsIconName: String {
         if #available(macOS 12.0, *) { return "gearshape" } else { return "gear" }

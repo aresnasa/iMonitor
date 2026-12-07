@@ -47,6 +47,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // menu): the leave-to-close rule waits until the user has moved into the
     // panel once, so it is not yanked away before they can reach it.
     private var panelAwaitingMouseCustody = false
+    /// The dedicated settings window, kept alive between opens so its frame
+    /// autosave and the SwiftUI state survive closing it.
+    private var settingsWindow: NSWindow?
 
     /// Default size for the first run; afterwards the panel frame is autosaved
     /// under `panelFrameAutosaveName`, size and position both.
@@ -64,6 +67,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     static func quit() {
         AppLogger.info("iMonitor quitting")
         NSApplication.shared.terminate(self)
+    }
+
+    /// Quit and reopen the app bundle. Used after a fresh Screen Recording
+    /// grant, where macOS may not apply the permission to the running process.
+    func relaunch() {
+        let appPath = Bundle.main.bundlePath
+        let quoted = "'" + appPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let task = Process()
+        task.launchPath = "/bin/sh"
+        task.arguments = ["-c", "sleep 1; open \(quoted)"]
+        task.standardOutput = FileHandle(forWritingAtPath: "/dev/null")
+        task.standardError = FileHandle(forWritingAtPath: "/dev/null")
+        try? task.run()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            AppDelegate.quit()
+        }
     }
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
@@ -180,13 +199,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         AccessibilityPermission.openSystemSettings()
     }
 
-    /// Start the menu-bar features right away when Accessibility is already
-    /// granted or the first-launch walkthrough has been dealt with before.
-    /// Otherwise the walkthrough runs first and the features start the moment
-    /// the grant lands, so granting never needs a relaunch.
+    /// Start the menu-bar features as soon as Accessibility is available, and
+    /// show the first-install walkthrough until both permissions are granted
+    /// (or the user postponed it).
     private func startMenuBarFeaturesIfPossible() {
-        if AccessibilityPermission.isGranted || AppConfig.permissionOnboardingCompleted {
+        let completed = AppConfig.permissionOnboardingCompleted
+        if AccessibilityPermission.isGranted || completed {
             setupHiddenBarFeatures()
+        }
+        let allGranted =
+            AccessibilityPermission.isGranted && ScreenCapturePermission.isGranted
+        if allGranted || completed {
             return
         }
         presentPermissionOnboarding()
@@ -301,14 +324,40 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return hiddenBarController?.hidesMenuBarItemsPerBundle ?? false
     }
 
-    /// Open the panel with the settings section showing (menu-bar menu entry).
+    /// Open the dedicated settings window (menu-bar menu, panel gear menu and
+    /// ⌘, all route here). The panel itself no longer embeds the settings.
     func showSettingsFromMenuBar() {
-        if panel?.isVisible != true {
-            // Opened from a menu: the mouse is not on the panel, so hold it
-            // open until the user has moved into it (see handleMouseCheck).
-            presentPanel(autoHidesOnMouseLeave: false)
+        openSettingsWindow()
+    }
+
+    func openSettingsWindow() {
+        if let window = settingsWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            return
         }
-        NotificationCenter.default.post(name: ContentView.showSettingsNotification, object: nil)
+
+        let hosting = NSHostingView(rootView: SettingsView())
+        if #available(macOS 13.0, *) {
+            hosting.sizingOptions = []
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 780, height: 700),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered, defer: false)
+        window.title = "iMonitor Settings"
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 640, height: 480)
+        window.contentView = hosting
+        if !window.setFrameUsingName("iMonitorSettingsWindow") {
+            window.center()
+        }
+        window.setFrameAutosaveName("iMonitorSettingsWindow")
+        settingsWindow = window
+
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
     }
 
     /// Prompt to relaunch after a setting that only applies at launch changed.
@@ -557,7 +606,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         openRecordingsItem.target = self
         captureMenu.addItem(openRecordingsItem)
         let screenRecordingItem = NSMenuItem(
-            title: "Screen Recording Settings\u{2026}",
+            title: "iMonitor Screen Recording Permission\u{2026}",
             action: #selector(openScreenRecordingSettingsFromMenu(_:)), keyEquivalent: "")
         screenRecordingItem.target = self
         captureMenu.addItem(screenRecordingItem)
@@ -640,27 +689,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        // Missing Accessibility: offer the walkthrough right where a user who
-        // noticed the menu-bar features doing nothing would look. When a grant
-        // existed before, it belongs to another build/copy, so the item turns
-        // into the targeted fix flow instead. With the permission in place,
-        // a plain deep link to the pane is enough.
-        let accessibilityItem: NSMenuItem
-        if AccessibilityPermission.isGranted {
-            accessibilityItem = NSMenuItem(
-                title: "Accessibility Settings\u{2026}",
-                action: #selector(openAccessibilityPaneFromMenu(_:)),
-                keyEquivalent: "")
-        } else {
-            accessibilityItem = NSMenuItem(
-                title: AppConfig.accessibilityGrantedOnce
-                    ? "Fix Accessibility Permission\u{2026}"
-                    : "Accessibility Setup\u{2026}",
-                action: #selector(showPermissionSetupFromMenu(_:)),
-                keyEquivalent: "")
-        }
-        accessibilityItem.target = self
-        menu.addItem(accessibilityItem)
+        // One walkthrough for both TCC grants: Accessibility (menu-bar
+        // features) and Screen Recording (screenshots/recordings). The stale
+        // grant case keeps its targeted title because it needs the special
+        // remove-the-old-entry guidance.
+        let staleGrant =
+            AppConfig.accessibilityGrantedOnce && !AccessibilityPermission.isGranted
+        let permissionsItem = NSMenuItem(
+            title: staleGrant
+                ? "Fix Accessibility Permission\u{2026}"
+                : "Permissions Setup\u{2026}",
+            action: #selector(showPermissionSetupFromMenu(_:)),
+            keyEquivalent: "")
+        permissionsItem.target = self
+        menu.addItem(permissionsItem)
 
         menu.addItem(NSMenuItem.separator())
 
@@ -743,12 +785,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openScreenRecordingSettingsFromMenu(_ sender: AnyObject?) {
         // Same tracking-loop delay as above, plus activation: the status menu
         // comes from a nonactivating accessory app, and macOS 27's Settings
-        // deep link is only handled for the frontmost app.
+        // deep link is only handled for the frontmost app. When the permission
+        // is missing, ask first so macOS shows its own Screen Recording prompt.
         DispatchQueue.main.async {
-            if #available(macOS 14.0, *) {
-                NSApp.activate()
-            } else {
-                NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate(ignoringOtherApps: true)
+            if !ScreenCapturePermission.isGranted {
+                _ = ScreenCapturePermission.request()
             }
             AppLogger.info("Capture: opening Screen Recording settings")
             ScreenCapturePermission.openSystemSettings()

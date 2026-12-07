@@ -2,25 +2,102 @@
 //  PermissionOnboarding.swift
 //  iMonitor
 //
-//  The first-launch permission walkthrough. Managing menu-bar icons (hiding
-//  them, keeping the ones behind the camera notch in reach) needs macOS
-//  Accessibility access, and a denied app only ever gets silence back from the
-//  Accessibility API. So instead of starting the features and letting them look
-//  broken, the first launch explains what to grant, deep-links into System
-//  Settings, watches for the grant, and starts the features the moment it
-//  lands - no relaunch required.
+//  First-install permission walkthrough. iMonitor needs two macOS grants:
+//  Accessibility (read and move other apps' menu-bar items) and Screen
+//  Recording (capture the display for screenshots and GIFs). A denied app only
+//  ever gets silence back from both APIs, so instead of letting the features
+//  look broken, this window walks through both permissions with a sidebar,
+//  triggers each system prompt, watches the TCC state, and moves to the next
+//  step the moment a grant lands - no relaunch needed for Accessibility.
 //
 
 import Cocoa
 import Combine
 import SwiftUI
 
+enum PermissionKind: String, CaseIterable, Identifiable {
+    case accessibility
+    case screenRecording
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .accessibility: return "Accessibility"
+        case .screenRecording: return "Screen Recording"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .accessibility: return "accessibility"
+        case .screenRecording: return "camera.viewfinder"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .accessibility:
+            return "Hides the menu-bar icons you choose and keeps the icons behind "
+                + "the camera notch in reach."
+        case .screenRecording:
+            return "Lets iMonitor read the display for screenshots, GIF recordings "
+                + "and SVG exports."
+        }
+    }
+
+    var steps: [String] {
+        switch self {
+        case .accessibility:
+            return [
+                "Click \u{201C}Open System Settings\u{201D} below - iMonitor is already in the list.",
+                "Turn on the switch next to iMonitor (unlock with Touch ID or your "
+                    + "password if asked).",
+                "Come back to this window - setup continues automatically.",
+            ]
+        case .screenRecording:
+            return [
+                "Click \u{201C}Open System Settings\u{201D} below - iMonitor is listed "
+                    + "under Screen Recording.",
+                "Turn on the switch next to iMonitor (unlock with Touch ID or your "
+                    + "password if asked).",
+                "Come back to this window - iMonitor picks the grant up automatically.",
+            ]
+        }
+    }
+
+    var grantedNote: String {
+        switch self {
+        case .accessibility:
+            return "Hiding, the notch list and icon rearranging now work; no restart "
+                + "needed. The permission can be reviewed any time in System Settings."
+        case .screenRecording:
+            return "Screenshots and recordings can read the display now. If macOS "
+                + "still rejects a capture, relaunch iMonitor once from the button below."
+        }
+    }
+
+    func openSystemSettings() {
+        switch self {
+        case .accessibility: AccessibilityPermission.openSystemSettings()
+        case .screenRecording: ScreenCapturePermission.openSystemSettings()
+        }
+    }
+
+    func request() {
+        switch self {
+        case .accessibility: AccessibilityPermission.request()
+        case .screenRecording: ScreenCapturePermission.request()
+        }
+    }
+}
+
 /// Owns the walkthrough window. `AppDelegate` keeps one alive while the window
 /// is open and drops it on `onFinished`.
 final class PermissionOnboardingController: NSObject, NSWindowDelegate {
 
-    /// The grant was detected while the window was still up. The menu-bar
-    /// features can start now.
+    /// The Accessibility grant was detected while the window was still up. The
+    /// menu-bar features can start now.
     var onGranted: (() -> Void)?
     /// The user is done - granted, postponed, or window closed. The window is
     /// already gone when this runs.
@@ -42,22 +119,17 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
             Self.activateApp()
             window.center()
             window.makeKeyAndOrderFront(nil)
-            // macOS's own "grant access" prompt doubles as the way an app gets
-            // listed in System Settings, so the user finds iMonitor there
-            // instead of an empty list. Shown at most once per launch.
-            AccessibilityPermission.request()
         }
     }
 
     private func makeWindow() -> NSWindow {
         let view = PermissionOnboardingView(
-            onOpenSettings: { AccessibilityPermission.openSystemSettings() },
             onGranted: { [weak self] in self?.grantDetected() },
             onFinish: { [weak self] in self?.finish() }
         )
         let hosting = NSHostingView(rootView: view)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 360),
+            contentRect: NSRect(x: 0, y: 0, width: 680, height: 460),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -102,90 +174,173 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
     }
 }
 
-/// The walkthrough content: the permission it needs, the steps to enable it,
-/// and a live status so the window flips to "done" the moment the TCC toggle
-/// flips. The app keeps running while the user is in System Settings, so the
-/// view polls instead of relying on an activation callback.
+/// The walkthrough: a sidebar with one row per permission and a detail pane
+/// that explains, deep-links and auto-detects the grant. Both TCC states are
+/// polled, so the window advances the moment the switches flip in System
+/// Settings.
 struct PermissionOnboardingView: View {
 
-    let onOpenSettings: () -> Void
     let onGranted: () -> Void
     let onFinish: () -> Void
 
-    @State private var granted = AccessibilityPermission.isGranted
+    @State private var step: PermissionKind = .accessibility
+    @State private var accessibilityGranted = AccessibilityPermission.isGranted
+    @State private var screenRecordingGranted = ScreenCapturePermission.isGranted
+    @State private var requested: Set<PermissionKind> = []
+    @State private var advanceWorkItem: DispatchWorkItem?
 
-    /// One second is fast enough to feel automatic and cheap enough to run for
-    /// the lifetime of the window (`AXIsProcessTrusted` reads the TCC state).
-    private let poll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    /// Three quarters of a second is fast enough to feel automatic and cheap
+    /// enough to run for the lifetime of the window (both checks read TCC).
+    private let poll = Timer.publish(every: 0.75, on: .main, in: .common).autoconnect()
+
+    private var allGranted: Bool {
+        accessibilityGranted && screenRecordingGranted
+    }
+
+    private var currentGranted: Bool {
+        granted(step)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
-            permissionRow
-            if granted {
-                grantedNote
-            } else {
-                steps
-            }
-            Spacer(minLength: 0)
-            footer
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            detailPane
         }
-        .padding(20)
-        .frame(width: 440)
+        .frame(width: 680, height: 460)
+        .onAppear {
+            requestIfNeeded(step)
+            restoreStep()
+        }
         .onReceive(poll) { _ in refresh() }
         .onReceive(
             NotificationCenter.default.publisher(
                 for: AccessibilityPermission.mayHaveChangedNotification)
         ) { _ in refresh() }
+        .onReceive(
+            NotificationCenter.default.publisher(
+                for: ScreenCapturePermission.mayHaveChangedNotification)
+        ) { _ in refresh() }
     }
 
-    // MARK: - Sections
+    // MARK: - Sidebar
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: granted ? "checkmark.shield.fill" : "menubar.rectangle")
-                .font(.system(size: 28))
-                .foregroundStyle(granted ? Color.green : Color.accentColor)
-                .frame(width: 34)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(granted ? "You're all set" : "Finish setting up iMonitor")
-                    .font(.system(size: 15, weight: .semibold))
-                Text(
-                    granted
-                        ? "Accessibility access is granted - the menu-bar features are starting."
-                        : featureSummary
-                )
-                .font(.system(size: 11))
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("SETUP")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(.secondary)
+                .tracking(0.6)
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
+
+            ForEach(PermissionKind.allCases) { kind in
+                sidebarRow(kind)
+            }
+
+            Spacer(minLength: 8)
+
+            Text("Both permissions live in System Settings \u{203A} Privacy & Security.")
+                .font(.system(size: 9))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 8)
+        }
+        .padding(10)
+        .frame(width: 196)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.primary.opacity(0.04))
+    }
+
+    private func sidebarRow(_ kind: PermissionKind) -> some View {
+        let selected = step == kind
+        let isGranted = granted(kind)
+        return Button {
+            step = kind
+            requestIfNeeded(kind)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: kind.symbolName)
+                    .font(.system(size: 12))
+                    .frame(width: 16)
+                Text(kind.title)
+                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                Spacer(minLength: 4)
+                Image(
+                    systemName: isGranted
+                        ? "checkmark.circle.fill" : "circle"
+                )
+                .font(.system(size: 11))
+                .foregroundColor(isGranted ? .green : .secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(selected ? Color.accentColor.opacity(0.14) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Detail
+
+    private var detailPane: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if allGranted {
+                summary
+            } else {
+                detailHeader
+                statusRow
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if currentGranted {
+                            grantedNote
+                        } else {
+                            steps
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            Spacer(minLength: 0)
+            footer
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var detailHeader: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: currentGranted ? "checkmark.shield.fill" : step.symbolName)
+                .font(.system(size: 26))
+                .foregroundStyle(currentGranted ? Color.green : Color.accentColor)
+                .frame(width: 32)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(currentGranted ? "\(step.title) is ready" : "Allow \(step.title)")
+                    .font(.system(size: 15, weight: .semibold))
+                Text(step.summary)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private var featureSummary: String {
-        if NotchOverflowController.hasNotch {
-            return "iMonitor hides the menu-bar icons you choose and keeps the ones "
-                + "behind the camera notch in reach. macOS needs Accessibility access "
-                + "before any app may read and move other apps' menu-bar items."
-        }
-        return "iMonitor hides the menu-bar icons you choose. macOS needs "
-            + "Accessibility access before any app may read and move other apps' "
-            + "menu-bar items."
-    }
-
-    private var permissionRow: some View {
+    private var statusRow: some View {
         HStack(spacing: 8) {
             Image(
-                systemName: granted
+                systemName: currentGranted
                     ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
             )
-            .foregroundStyle(granted ? Color.green : Color.orange)
-            Text("Accessibility")
+            .foregroundStyle(currentGranted ? Color.green : Color.orange)
+            Text(step.title)
                 .font(.system(size: 12, weight: .medium))
             Spacer()
-            Text(granted ? "Granted" : "Not granted")
+            Text(currentGranted ? "Granted" : "Not granted")
                 .font(.system(size: 11))
-                .foregroundColor(granted ? .green : .orange)
+                .foregroundColor(currentGranted ? .green : .orange)
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.08)))
@@ -196,20 +351,14 @@ struct PermissionOnboardingView: View {
 
     private var steps: some View {
         VStack(alignment: .leading, spacing: 6) {
-            step(
-                1,
-                "Click \u{201C}Open System Settings\u{201D} below - iMonitor is already in the list."
-            )
-            step(
-                2,
-                "Turn on the switch next to iMonitor (unlock with Touch ID or your "
-                    + "password if asked).")
-            step(3, "Come back to this window - setup continues automatically.")
+            ForEach(Array(step.steps.enumerated()), id: \.offset) { index, text in
+                stepRow(index + 1, text)
+            }
         }
         .padding(.leading, 2)
     }
 
-    private func step(_ number: Int, _ text: String) -> some View {
+    private func stepRow(_ number: Int, _ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text("\(number).")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -222,30 +371,79 @@ struct PermissionOnboardingView: View {
     }
 
     private var grantedNote: some View {
-        Text(
-            "Hiding, the notch list, and icon rearranging now work; no restart needed. "
-                + "The permission can be reviewed any time in Settings \u{203A} Menu Bar."
-        )
-        .font(.system(size: 11))
-        .foregroundColor(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
+        Text(step.grantedNote)
+            .font(.system(size: 11))
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(Color.green)
+                    .frame(width: 34)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("You're all set")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text(
+                        "Accessibility and Screen Recording are granted. Menu-bar "
+                            + "features, screenshots and recordings are ready to use."
+                    )
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(PermissionKind.allCases) { kind in
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.green)
+                        Text(kind.title)
+                            .font(.system(size: 11))
+                        Spacer()
+                        Text("Granted")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.gray.opacity(0.08)))
+
+            Text(
+                "You can review both switches any time in System Settings \u{203A} "
+                    + "Privacy & Security. If a screenshot is still rejected, relaunch "
+                    + "iMonitor once."
+            )
+            .font(.system(size: 10))
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: - Footer
 
     private var footer: some View {
         HStack(spacing: 10) {
-            if granted {
-                Button("Continue") { onFinish() }
+            if allGranted {
+                Button("Done") { onFinish() }
                     .keyboardShortcut(.defaultAction)
+                Button("Relaunch iMonitor") { AppDelegate.shared.relaunch() }
+                    .help("Quit and reopen iMonitor so a fresh Screen Recording grant applies.")
                 Spacer()
             } else {
-                Button("Open System Settings") { onOpenSettings() }
+                Button("Open System Settings") { step.openSystemSettings() }
                     .keyboardShortcut(.defaultAction)
                 Button("Check Again") { refresh() }
                 Spacer()
                 Button("Not Now") { onFinish() }
                     .help(
-                        "The menu-bar features stay off until Accessibility is granted. "
-                            + "Setup can be resumed from the gear menu or Settings later."
+                        "The related features stay off until both permissions are "
+                            + "granted. Setup can be resumed from the gear menu."
                     )
             }
         }
@@ -253,12 +451,65 @@ struct PermissionOnboardingView: View {
 
     // MARK: - Permission state
 
-    /// Re-read the TCC state; a false-to-true flip is the moment setup can
-    /// finish, so tell the controller.
+    private func granted(_ kind: PermissionKind) -> Bool {
+        switch kind {
+        case .accessibility: return accessibilityGranted
+        case .screenRecording: return screenRecordingGranted
+        }
+    }
+
+    private func requestIfNeeded(_ kind: PermissionKind) {
+        guard !granted(kind), !requested.contains(kind) else { return }
+        requested.insert(kind)
+        // The system prompt also makes macOS list iMonitor in the pane, so the
+        // user finds a switch instead of an empty list.
+        kind.request()
+    }
+
+    /// Start on the first permission that still needs attention.
+    private func restoreStep() {
+        if !accessibilityGranted {
+            step = .accessibility
+        } else if !screenRecordingGranted {
+            step = .screenRecording
+        }
+        requestIfNeeded(step)
+    }
+
     private func refresh() {
-        let current = AccessibilityPermission.isGranted
-        guard current != granted else { return }
-        granted = current
-        if current { onGranted() }
+        let ax = AccessibilityPermission.isGranted
+        let sc = ScreenCapturePermission.isGranted
+        let axChanged = ax != accessibilityGranted
+        let scChanged = sc != screenRecordingGranted
+
+        accessibilityGranted = ax
+        screenRecordingGranted = sc
+
+        if axChanged, ax {
+            AccessibilityPermission.rememberGrantIfTrusted()
+            onGranted()
+        }
+
+        guard axChanged || scChanged else { return }
+        scheduleAdvance()
+    }
+
+    /// When a permission flips on, pause briefly so the green "Granted" state
+    /// is visible, then jump to the other permission (or the summary) and
+    /// trigger its prompt.
+    private func scheduleAdvance() {
+        advanceWorkItem?.cancel()
+        let work = DispatchWorkItem {
+            if !accessibilityGranted {
+                step = .accessibility
+            } else if !screenRecordingGranted {
+                step = .screenRecording
+            } else {
+                return
+            }
+            requestIfNeeded(step)
+        }
+        advanceWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: work)
     }
 }

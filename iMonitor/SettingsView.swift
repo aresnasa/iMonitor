@@ -1,13 +1,130 @@
 import SwiftUI
 
 struct SettingsView: View {
+    private var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 18) {
+                header
+
+                SettingsSection(title: "Appearance") {
+                    ColorThemeSettingsView()
+                }
+
+                SettingsSection(title: "Menu Bar") {
+                    StatusBarIconSettingsView()
+                    Divider()
+                    ProcessColumnSettingsView()
+                    Divider()
+                    MenuBarSettingsView()
+                }
+
+                SettingsSection(title: "Screen Capture") {
+                    CaptureSettingsView()
+                }
+
+                SettingsSection(title: "Screen Lock") {
+                    ScreenLockSettingsView()
+                }
+
+                footer
+            }
+            .padding(20)
+            .frame(maxWidth: 880, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("iMonitor")
+                .font(.system(size: 20, weight: .semibold))
+            Text("v\(appVersion)")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(.secondary)
+            Spacer()
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 14) {
+            Button(action: openLogFolder) {
+                HStack(spacing: 4) {
+                    Image(systemName: "doc.text.viewfinder")
+                        .font(.system(size: 10))
+                    Text("Open Log")
+                        .font(.system(size: 11))
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(.accentColor)
+
+            Spacer()
+
+            Button(action: AppDelegate.quit) {
+                HStack(spacing: 4) {
+                    Image(systemName: "power")
+                        .font(.system(size: 10))
+                    Text("Quit iMonitor")
+                        .font(.system(size: 11))
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(.red.opacity(0.8))
+        }
+        .padding(.top, 2)
+    }
+
+    private func openLogFolder() {
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/iMonitor")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let logFile = dir.appendingPathComponent("imonitor.log")
+        let fileToSelect = FileManager.default.fileExists(atPath: logFile.path) ? logFile.path : nil
+        NSWorkspace.shared.selectFile(fileToSelect, inFileViewerRootedAtPath: dir.path)
+    }
+}
+
+/// A titled cluster of related settings, rendered as a card. The window is a
+/// single scroll page of these groups instead of the flat list that used to be
+/// squeezed under the CPU/network bars in the status panel.
+private struct SettingsSection<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased())
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(.secondary)
+                .tracking(0.6)
+
+            VStack(alignment: .leading, spacing: 12) {
+                content
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+        }
+    }
+}
+
+private struct ColorThemeSettingsView: View {
     @ObservedObject var themeModel = SharedStore.themeModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Color Theme")
-                .font(.system(size: 11, weight: .semibold))
-
             HStack(spacing: 10) {
                 ForEach(ColorThemePreset.allCases, id: \.self) { preset in
                     Button(action: { themeModel.selectedPreset = preset }) {
@@ -62,65 +179,10 @@ struct SettingsView: View {
                 }
             }
 
-            Divider()
-
-            StatusBarIconSettingsView()
-
-            Divider()
-
-            ProcessColumnSettingsView()
-
-            Divider()
-
-            CaptureSettingsView()
-
-            Divider()
-
-            ScreenLockSettingsView()
-
-            Divider()
-
-            MenuBarSettingsView()
-
-            Divider()
-
-            HStack {
-                Button(action: openLogFolder) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "doc.text.viewfinder")
-                            .font(.system(size: 10))
-                        Text("Open Log")
-                            .font(.system(size: 11))
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundColor(.accentColor)
-
-                Spacer()
-
-                Button(action: AppDelegate.quit) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "power")
-                            .font(.system(size: 10))
-                        Text("Quit")
-                            .font(.system(size: 11))
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundColor(.red.opacity(0.8))
-            }
+            Text("Colours the menu-bar bars and the panel overview.")
+                .font(.system(size: 9))
+                .foregroundColor(.secondary)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-    }
-
-    private func openLogFolder() {
-        let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs/iMonitor")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let logFile = dir.appendingPathComponent("imonitor.log")
-        let fileToSelect = FileManager.default.fileExists(atPath: logFile.path) ? logFile.path : nil
-        NSWorkspace.shared.selectFile(fileToSelect, inFileViewerRootedAtPath: dir.path)
     }
 }
 
@@ -272,9 +334,6 @@ struct CaptureSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Screen Capture")
-                .font(.system(size: 11, weight: .semibold))
-
             HStack(spacing: 6) {
                 Image(
                     systemName: permissionGranted
@@ -465,9 +524,6 @@ struct ScreenLockSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Screen Lock")
-                .font(.system(size: 11, weight: .semibold))
-
             HStack(spacing: 6) {
                 Button(action: { AppDelegate.shared.screenLockController.lock() }) {
                     HStack(spacing: 4) {
