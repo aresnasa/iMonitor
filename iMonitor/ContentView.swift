@@ -62,6 +62,9 @@ struct ContentView: View {
                         Button(action: { AppDelegate.shared.captureFromMenu(.gif) }) {
                             menuLabel("Record GIF", systemName: "record.circle")
                         }
+                        Button(action: { AppDelegate.shared.captureFromMenu(.mp4) }) {
+                            menuLabel("Record MP4", systemName: "video")
+                        }
                         Button(action: { AppDelegate.shared.captureFromMenu(.svg) }) {
                             menuLabel("Screenshot as SVG", systemName: "square.on.circle")
                         }

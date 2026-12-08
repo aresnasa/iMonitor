@@ -324,12 +324,15 @@ struct CaptureSettingsView: View {
     @State private var permissionGranted = ScreenCapturePermission.isGranted
     @State private var screenshotFolderPath = CaptureSettings.screenshotFolderDisplayPath
     @State private var recordingFolderPath = CaptureSettings.recordingFolderDisplayPath
-    @AppStorage("captureGIFDuration") private var gifDuration = 5.0
+    @AppStorage("captureGIFDuration") private var gifDuration = 15.0
+    @AppStorage("captureVideoDuration") private var videoDuration = 60.0
     @AppStorage("captureEditBeforeSaving") private var editBeforeSaving = true
+    @AppStorage("captureAutoPrivacyOCR") private var autoPrivacyOCR = true
 
     @StateObject private var screenshotRecorder = ShortcutRecorder(
         storage: CaptureShortcut.screenshot)
     @StateObject private var gifRecorder = ShortcutRecorder(storage: CaptureShortcut.gif)
+    @StateObject private var mp4Recorder = ShortcutRecorder(storage: CaptureShortcut.mp4)
     @StateObject private var svgRecorder = ShortcutRecorder(storage: CaptureShortcut.svg)
 
     var body: some View {
@@ -379,11 +382,27 @@ struct CaptureSettingsView: View {
                 .toggleStyle(.switch)
                 .help("Show markup, OCR and redaction actions on the selection toolbar")
 
+            Toggle("Auto-hide personal info (OCR)", isOn: $autoPrivacyOCR)
+                .font(.system(size: 11))
+                .toggleStyle(.switch)
+                .help(
+                    "Detect emails, phone numbers, ID/card numbers and password "
+                        + "keywords in GIF/MP4 recordings and black them out. Extra "
+                        + "regions can be drawn per recording with the shield in "
+                        + "the recording bar.")
+
             HStack(spacing: 6) {
                 Text("Animated GIF")
                     .font(.system(size: 11))
                 Spacer()
                 ShortcutField(recorder: gifRecorder)
+            }
+
+            HStack(spacing: 6) {
+                Text("MP4 video")
+                    .font(.system(size: 11))
+                Spacer()
+                ShortcutField(recorder: mp4Recorder)
             }
 
             HStack(spacing: 6) {
@@ -397,13 +416,25 @@ struct CaptureSettingsView: View {
                 Text("GIF length")
                     .font(.system(size: 11))
                 Spacer()
-                Stepper(value: $gifDuration, in: 2...20, step: 1) {
+                Stepper(value: $gifDuration, in: 5...60, step: 1) {
                     Text("\(Int(gifDuration)) s")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.secondary)
                 }
             }
-            .help("How long an animated capture records")
+            .help("Maximum GIF length; the on-screen Stop button ends it earlier")
+
+            HStack(spacing: 6) {
+                Text("Video length")
+                    .font(.system(size: 11))
+                Spacer()
+                Stepper(value: $videoDuration, in: 10...300, step: 5) {
+                    Text("\(Int(videoDuration)) s")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
+            }
+            .help("Maximum MP4 length; the on-screen Stop button ends it earlier")
 
             HStack(spacing: 6) {
                 Text("Save to")
@@ -413,12 +444,22 @@ struct CaptureSettingsView: View {
 
             folderRow(
                 title: "Screenshots", path: screenshotFolderPath,
+                custom: CaptureSettings.isScreenshotFolderCustom,
                 choose: { chooseFolder(screenshots: true) },
-                open: { openFolder(screenshots: true) })
+                open: { openFolder(screenshots: true) },
+                reset: {
+                    CaptureSettings.resetScreenshotFolder()
+                    refreshFolderPaths()
+                })
             folderRow(
-                title: "GIF & SVG", path: recordingFolderPath,
+                title: "Recordings & SVG", path: recordingFolderPath,
+                custom: CaptureSettings.isRecordingFolderCustom,
                 choose: { chooseFolder(screenshots: false) },
-                open: { openFolder(screenshots: false) })
+                open: { openFolder(screenshots: false) },
+                reset: {
+                    CaptureSettings.resetRecordingFolder()
+                    refreshFolderPaths()
+                })
 
             Text(
                 "Shortcuts capture the display under the pointer. Drag to select an "
@@ -426,15 +467,24 @@ struct CaptureSettingsView: View {
                     + "freehand, text, three redaction styles (pixelate, blur, solid "
                     + "black), a colour picker, OCR (Vision), undo and copy, with Return "
                     + "or the check button saving the selection. Turn off Edit before "
-                    + "saving to save an unmarked selection immediately. Screenshots and "
-                    + "GIF/SVG have separate save folders, both defaulting to the Desktop; "
-                    + "Change… persists any folder you pick. GIF records for the chosen "
-                    + "length at 10 fps; SVG is a posterized vector approximation. "
-                    + "Exported images contain only pixels (no EXIF/GPS metadata) and "
-                    + "redactions are baked in. Shortcuts need the same Accessibility "
-                    + "grant as the lock; Screen Recording is required to read the "
-                    + "display, and macOS may ask you to relaunch iMonitor after "
-                    + "granting it."
+                    + "saving to save an unmarked selection immediately. GIF and MP4 "
+                    + "recordings first show a live area selector; draw the region or "
+                    + "press Return for the full screen, and choose GIF/MP4 in the bar. "
+                    + "The recording HUD frames the chosen area and includes a Stop "
+                    + "button; pressing the recording shortcut again also stops it. "
+                    + "Recordings can hide personal information: the shield in the "
+                    + "recording bar lets you draw black privacy areas, and Auto OCR "
+                    + "can detect emails, phone numbers, ID/card numbers and password "
+                    + "keywords automatically. "
+                    + "GIF defaults to 15 s (10 fps) and MP4 to 60 s (30 fps); both stop "
+                    + "earlier. Screenshots and recordings/SVG have separate save "
+                    + "folders, both defaulting to the Desktop; Change… persists any "
+                    + "folder you pick and the reset arrow returns to the Desktop. "
+                    + "SVG is a posterized vector approximation. Exported images and "
+                    + "videos contain only pixels (no EXIF/GPS metadata) and redactions "
+                    + "are baked in. Shortcuts need the same Accessibility grant as "
+                    + "the lock; Screen Recording is required to read the display, and "
+                    + "macOS may ask you to relaunch iMonitor after granting it."
             )
             .font(.system(size: 9))
             .foregroundColor(.secondary)
@@ -459,27 +509,38 @@ struct CaptureSettingsView: View {
     private func stopRecorders() {
         screenshotRecorder.stop()
         gifRecorder.stop()
+        mp4Recorder.stop()
         svgRecorder.stop()
     }
 
     private func folderRow(
-        title: String, path: String,
-        choose: @escaping () -> Void, open: @escaping () -> Void
+        title: String, path: String, custom: Bool,
+        choose: @escaping () -> Void, open: @escaping () -> Void,
+        reset: @escaping () -> Void
     ) -> some View {
         HStack(spacing: 6) {
             Text(title)
                 .font(.system(size: 11))
-                .frame(width: 78, alignment: .leading)
+                .frame(width: 108, alignment: .leading)
             Text(path)
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundColor(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .help(path)
             Button("Change\u{2026}", action: choose)
                 .controlSize(.small)
             Button("Open", action: open)
                 .controlSize(.small)
+            if custom {
+                Button(action: reset) {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10))
+                }
+                .buttonStyle(.plain)
+                .help("Use the default Desktop folder")
+            }
         }
     }
 
@@ -502,6 +563,11 @@ struct CaptureSettingsView: View {
             screenshotFolderPath = CaptureSettings.screenshotFolderDisplayPath
             recordingFolderPath = CaptureSettings.recordingFolderDisplayPath
         }
+    }
+
+    private func refreshFolderPaths() {
+        screenshotFolderPath = CaptureSettings.screenshotFolderDisplayPath
+        recordingFolderPath = CaptureSettings.recordingFolderDisplayPath
     }
 
     private func openFolder(screenshots: Bool) {

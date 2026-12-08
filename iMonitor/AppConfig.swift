@@ -124,8 +124,9 @@ enum AppConfig {
     @UserDefaultsWrapper(key: "captureRecordingFolderPath", default: "")
     static var captureRecordingFolderPath: String
 
-    /// GIF recording length in seconds.
-    @UserDefaultsWrapper(key: "captureGIFDuration", default: 5.0)
+    /// GIF recording length in seconds. Long enough to show a workflow without
+    /// the user having to restart; the on-screen Stop button ends it earlier.
+    @UserDefaultsWrapper(key: "captureGIFDuration", default: 15.0)
     static var captureGIFDuration: Double
 
     /// Show the OCR and blur-redaction actions on the screenshot selection
@@ -133,12 +134,30 @@ enum AppConfig {
     @UserDefaultsWrapper(key: "captureEditBeforeSaving", default: true)
     static var captureEditBeforeSaving: Bool
 
-    static let captureGIFMinimumDuration: Double = 2
-    static let captureGIFMaximumDuration: Double = 20
+    /// Detect personal information in GIF/MP4 recordings with Vision and
+    /// black it out automatically. Per-recording regions can be added in the
+    /// recording area selector.
+    @UserDefaultsWrapper(key: "captureAutoPrivacyOCR", default: true)
+    static var captureAutoPrivacyOCR: Bool
+
+    static let captureGIFMinimumDuration: Double = 5
+    static let captureGIFMaximumDuration: Double = 60
+
+    /// MP4 maximum length in seconds; the recording can always be stopped
+    /// early from the on-screen control.
+    @UserDefaultsWrapper(key: "captureVideoDuration", default: 60.0)
+    static var captureVideoDuration: Double
+
+    static let captureVideoMinimumDuration: Double = 10
+    static let captureVideoMaximumDuration: Double = 300
 
     /// GIF frames are downscaled to this width. Full Retina frames at 10 fps
     /// would make multi-megabyte files and take seconds to encode.
     static let captureGIFMaximumWidth: Double = 900
+
+    /// MP4 frames are downscaled to this width; H.264 keeps 1600 px videos
+    /// sharp enough for UI walkthroughs without recording 4K at 30 fps.
+    static let captureVideoMaximumWidth: Double = 1600
 
     /// Posted after the settings pane changes any of the menu-bar options above.
     /// A notification rather than a setter, matching the mostly-static AppConfig.

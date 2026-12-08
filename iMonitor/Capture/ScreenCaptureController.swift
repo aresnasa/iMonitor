@@ -22,6 +22,16 @@ final class ScreenCaptureController {
     /// the recording and encoding finish). Read on the main thread.
     private var isCapturing = false
 
+    /// The active GIF/MP4 recording, if any. Owns the frame timer, the encoder
+    /// and the red recording HUD.
+    private var activeRecording: ScreenRecordingSession?
+    /// The live-screen area selector shown before a recording starts.
+    private var recordingAreaSelector: RecordingAreaSelectionController?
+
+    /// The menu uses these to turn "Record …" into "Stop Recording".
+    var isRecordingGIF: Bool { activeRecording?.format == .gif }
+    var isRecordingMP4: Bool { activeRecording?.format == .mp4 }
+
     /// The single capture overlay, when open, selecting a screenshot area.
     /// Also blocks a second capture.
     private var captureWindow: NSWindow?
@@ -48,7 +58,7 @@ final class ScreenCaptureController {
     /// inside). The cropped selection then opens the editor, or saves directly
     /// when Edit before saving is off.
     func captureScreenshot() {
-        guard !isCapturing, captureWindow == nil else {
+        guard !isCapturing, captureWindow == nil, recordingAreaSelector == nil else {
             NSSound.beep()
             return
         }
@@ -86,54 +96,138 @@ final class ScreenCaptureController {
     }
 
     func recordGIF() {
+        toggleRecording(.gif)
+    }
+
+    func recordMP4() {
+        toggleRecording(.mp4)
+    }
+
+    /// Starts a recording through the live-screen area selector, or stops the
+    /// active one. Pressing the same (or the other) recording shortcut again
+    /// acts as Stop (or cancels an open selector).
+    private func toggleRecording(_ format: ScreenRecordingSession.Format) {
+        if let active = activeRecording {
+            active.requestStop()
+            return
+        }
+        if let selector = recordingAreaSelector {
+            selector.cancel()
+            return
+        }
         guard !isCapturing, captureWindow == nil else {
             NSSound.beep()
             return
         }
         guard requireScreenRecordingPermission() else { return }
 
-        isCapturing = true
-        play("Pop")
+        let screen = targetScreen()
+        let selector = RecordingAreaSelectionController()
+        selector.onConfirm = { [weak self] rect, selectedFormat, regions, auto in
+            self?.recordingAreaSelector = nil
+            self?.startRecording(
+                selectedFormat, screen: screen, region: rect,
+                privacyRegions: regions, autoPrivacy: auto)
+        }
+        selector.onCancel = { [weak self] in
+            self?.recordingAreaSelector = nil
+        }
+        recordingAreaSelector = selector
+        selector.present(on: screen, initialFormat: format)
+    }
 
-        let display = displayID(for: targetScreen())
-        let fps = CaptureSettings.gifFramesPerSecond
-        let frameCount = max(1, Int((CaptureSettings.gifDuration * Double(fps)).rounded()))
-        let maxWidth = AppConfig.captureGIFMaximumWidth
-        let captureQueue = queue
+    private func startRecording(
+        _ format: ScreenRecordingSession.Format, screen: NSScreen, region: CGRect,
+        privacyRegions: [CGRect], autoPrivacy: Bool
+    ) {
+        let display = displayID(for: screen)
+        let fps =
+            format == .gif
+            ? CaptureSettings.gifFramesPerSecond : CaptureSettings.videoFramesPerSecond
+        let duration =
+            format == .gif ? CaptureSettings.gifDuration : CaptureSettings.videoDuration
+        let maxFrames = max(1, Int((duration * Double(fps)).rounded()))
+        let maxWidth =
+            format == .gif
+            ? AppConfig.captureGIFMaximumWidth : AppConfig.captureVideoMaximumWidth
+        let url = destinationURL(kind: "Recording", extension: format.fileExtension)
+        let regionPixels = pixelRegion(for: region, screen: screen, display: display)
+        let scaleX = regionPixels.width / max(1, region.width)
+        let scaleY = regionPixels.height / max(1, region.height)
+        let privacyPixels = privacyRegions.map {
+            CGRect(
+                x: $0.minX * scaleX, y: $0.minY * scaleY,
+                width: $0.width * scaleX, height: $0.height * scaleY
+            ).integral
+        }
 
-        captureQueue.async { [weak self] in
+        let indicator = RecordingIndicatorController()
+        indicator.onStop = { [weak self] in
+            self?.activeRecording?.requestStop()
+        }
+        indicator.show(
+            on: screen, region: region, startedAt: Date(), label: format.label)
+        let session = ScreenRecordingSession(
+            format: format, display: display, windowID: indicator.frameWindowID,
+            pixelRegion: regionPixels, manualPrivacyRegions: privacyPixels,
+            autoPrivacy: autoPrivacy, fps: fps, maxFrames: maxFrames,
+            maxDuration: duration, maxWidth: maxWidth, queue: queue,
+            outputURL: url, indicator: indicator)
+        session.onFinish = { [weak self] result in
             guard let self else { return }
-            var frames: [CGImage] = []
-            frames.reserveCapacity(frameCount)
-            var ticks = 0
-
-            let timer = DispatchSource.makeTimerSource(queue: captureQueue)
-            timer.schedule(
-                deadline: .now(),
-                repeating: .milliseconds(Int(1000.0 / Double(fps))),
-                leeway: .milliseconds(5))
-            timer.setEventHandler { [weak self] in
-                guard let self else {
-                    timer.cancel()
+            self.activeRecording = nil
+            self.isCapturing = false
+            switch result {
+            case .success(let savedURL):
+                AppLogger.info(
+                    "Capture: \(format.label) saved to \(savedURL.path)")
+                NSSound(named: NSSound.Name("Glass"))?.play()
+            case .failure(let error):
+                if let recordingError = error as? ScreenRecordingError,
+                    case .cancelled = recordingError
+                {
                     return
                 }
-                ticks += 1
-                if let image = IMDisplayCreateImage(display) {
-                    frames.append(Self.downscaled(image, maxWidth: maxWidth))
-                }
-                if ticks >= frameCount {
-                    timer.cancel()
-                    self.finishGIF(frames: frames, fps: fps)
-                }
+                self.reportFailure(error.localizedDescription)
             }
-            timer.resume()
         }
+        activeRecording = session
+        isCapturing = true
+        play("Pop")
+        AppLogger.info(
+            "Capture: \(format.label) recording started "
+                + "(max \(Int(duration))s at \(fps) fps, "
+                + "region \(Int(region.width))x\(Int(region.height)), "
+                + "privacy \(privacyPixels.count) manual / auto \(autoPrivacy))")
+
+        // Let the WindowServer composite the HUD before the first frame; the
+        // frames are captured below it so the red border stays out of the file.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            session.start()
+        }
+    }
+
+    /// The area behind the selector rectangle, in display pixels.
+    private func pixelRegion(
+        for region: CGRect, screen: NSScreen, display: CGDirectDisplayID
+    ) -> CGRect {
+        let pixelWidth = CGFloat(CGDisplayPixelsWide(display))
+        let pixelHeight = CGFloat(CGDisplayPixelsHigh(display))
+        let scaleX = pixelWidth / screen.frame.width
+        let scaleY = pixelHeight / screen.frame.height
+        return CGRect(
+            x: region.minX * scaleX,
+            y: region.minY * scaleY,
+            width: region.width * scaleX,
+            height: region.height * scaleY
+        ).integral.intersection(
+            CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
     }
 
     // MARK: - Stills
 
     private func captureStill(asSVG: Bool) {
-        guard !isCapturing, captureWindow == nil else {
+        guard !isCapturing, captureWindow == nil, recordingAreaSelector == nil else {
             NSSound.beep()
             return
         }
@@ -541,51 +635,6 @@ final class ScreenCaptureController {
         previousApp = nil
     }
 
-    // MARK: - GIF
-
-    private func finishGIF(frames: [CGImage], fps: Int) {
-        defer {
-            DispatchQueue.main.async { [weak self] in
-                self?.isCapturing = false
-                NSSound(named: NSSound.Name("Glass"))?.play()
-            }
-        }
-        guard !frames.isEmpty else {
-            reportFailure("No GIF frames could be captured.")
-            return
-        }
-
-        let url = destinationURL(kind: "Recording", extension: "gif")
-        guard
-            let destination = CGImageDestinationCreateWithURL(
-                url as CFURL, UTType.gif.identifier as CFString, frames.count, nil)
-        else {
-            reportFailure("The GIF encoder could not be created.")
-            return
-        }
-
-        let loop: [CFString: Any] = [kCGImagePropertyGIFLoopCount: 0]
-        CGImageDestinationSetProperties(
-            destination, [kCGImagePropertyGIFDictionary: loop] as CFDictionary)
-
-        let delay = 1.0 / Double(fps)
-        let frameProperties: [CFString: Any] = [
-            kCGImagePropertyGIFDictionary: [
-                kCGImagePropertyGIFDelayTime: delay,
-                kCGImagePropertyGIFUnclampedDelayTime: delay,
-            ]
-        ]
-        for frame in frames {
-            CGImageDestinationAddImage(destination, frame, frameProperties as CFDictionary)
-        }
-
-        guard CGImageDestinationFinalize(destination) else {
-            reportFailure("The GIF could not be written to \(url.path).")
-            return
-        }
-        AppLogger.info("Capture: GIF saved to \(url.path) (\(frames.count) frames)")
-    }
-
     // MARK: - Permission, display, files
 
     private func requireScreenRecordingPermission() -> Bool {
@@ -676,25 +725,5 @@ final class ScreenCaptureController {
         DispatchQueue.main.async {
             NSSound(named: NSSound.Name(name))?.play()
         }
-    }
-
-    private static func downscaled(_ image: CGImage, maxWidth: Double) -> CGImage {
-        guard Double(image.width) > maxWidth else { return image }
-        let scale = maxWidth / Double(image.width)
-        let width = max(1, Int((Double(image.width) * scale).rounded()))
-        let height = max(1, Int((Double(image.height) * scale).rounded()))
-        guard
-            let context = CGContext(
-                data: nil,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return image }
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage() ?? image
     }
 }

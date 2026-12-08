@@ -99,6 +99,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         self.contentView = ContentView()
         self.network = SharedStore.network
+        CaptureSettings.migrateDurationDefaultsIfNeeded()
 
         // Width: bars(4*3+2*2=16) + gap(4) + fixed net text column(~31) plus
         // a little padding. Configurable in Settings › Menu Bar Icon, because
@@ -577,9 +578,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         lockItem.target = self
         menu.addItem(lockItem)
 
-        // Screen capture: PNG, animated GIF and editable SVG. The shortcuts are
-        // also handled globally by the key monitors, so they work while another
-        // app is frontmost.
+        // Screen capture: PNG, animated GIF, editable SVG and H.264 MP4. The
+        // shortcuts are also handled globally by the key monitors, so they work
+        // while another app is frontmost.
         let captureItem = NSMenuItem(title: "Capture", action: nil, keyEquivalent: "")
         let captureMenu = NSMenu()
         captureMenu.autoenablesItems = false
@@ -588,8 +589,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             shortcut: CaptureShortcut.screenshot.current,
             action: #selector(captureScreenshotFromMenu(_:)))
         addCaptureMenuItem(
-            to: captureMenu, title: "Record GIF", shortcut: CaptureShortcut.gif.current,
+            to: captureMenu,
+            title: captureController.isRecordingGIF ? "Stop Recording" : "Record GIF",
+            shortcut: CaptureShortcut.gif.current,
             action: #selector(recordGIFFromMenu(_:)))
+        addCaptureMenuItem(
+            to: captureMenu,
+            title: captureController.isRecordingMP4 ? "Stop Recording" : "Record MP4",
+            shortcut: CaptureShortcut.mp4.current,
+            action: #selector(recordMP4FromMenu(_:)))
         addCaptureMenuItem(
             to: captureMenu, title: "Screenshot as SVG",
             shortcut: CaptureShortcut.svg.current,
@@ -601,7 +609,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         openScreenshotsItem.target = self
         captureMenu.addItem(openScreenshotsItem)
         let openRecordingsItem = NSMenuItem(
-            title: "Open GIF & SVG Folder",
+            title: "Open Recordings & SVG Folder",
             action: #selector(openRecordingFolderFromMenu(_:)), keyEquivalent: "")
         openRecordingsItem.target = self
         captureMenu.addItem(openRecordingsItem)
@@ -760,6 +768,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         captureFromMenu(.gif)
     }
 
+    @objc private func recordMP4FromMenu(_ sender: AnyObject?) {
+        captureFromMenu(.mp4)
+    }
+
     @objc private func captureSVGFromMenu(_ sender: AnyObject?) {
         captureFromMenu(.svg)
     }
@@ -811,6 +823,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.captureController.captureScreenshot()
             case .gif:
                 self.captureController.recordGIF()
+            case .mp4:
+                self.captureController.recordMP4()
             case .svg:
                 self.captureController.captureSVG()
             }
@@ -843,8 +857,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// The configured capture shortcuts (default ⌃⌥⌘S / ⌃⌥⌘G / ⌃⌥⌘V). The
-    /// lock's HID tap already swallows keys while locked, but the guard keeps
+    /// The configured capture shortcuts (default ⌃⌥⌘S / ⌃⌥⌘G / ⌃⌥⌘V / ⌃⌥⌘R).
+    /// The lock's HID tap already swallows keys while locked, but the guard keeps
     /// the intent explicit if a tap ever fails to install.
     private func handleCaptureShortcut(_ event: NSEvent) -> Bool {
         if ShortcutRecorder.isAnyRecording { return false }
@@ -855,6 +869,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             action = { [weak self] in self?.captureController.captureScreenshot() }
         } else if CaptureShortcut.gif.current.matches(event) {
             action = { [weak self] in self?.captureController.recordGIF() }
+        } else if CaptureShortcut.mp4.current.matches(event) {
+            action = { [weak self] in self?.captureController.recordMP4() }
         } else if CaptureShortcut.svg.current.matches(event) {
             action = { [weak self] in self?.captureController.captureSVG() }
         } else {
