@@ -488,7 +488,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 0.5.29;
+				MARKETING_VERSION = 0.5.30;
 				OTHER_CFLAGS = (
 					"$(inherited)",
 					"-fobjc-arc",
@@ -647,7 +647,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 0.5.29;
+				MARKETING_VERSION = 0.5.30;
 				OTHER_CFLAGS = (
 					"$(inherited)",
 					"-fobjc-arc",

@@ -72,7 +72,11 @@ lock screen or system password prompt appears.
 Unlocking always accepts a password; on Macs where Touch ID is available, the
 lock screen also shows a fingerprint button. Click it and touch the sensor to
 unlock. The password remains available when Touch ID is unavailable, fails, or
-is dismissed. The default password is **universe42**. On the first lock, if no
+is dismissed. While the lock is up, iMonitor's Touch ID has priority over other
+apps' biometric prompts: a competing prompt is dismissed and the lock screen's
+prompt is presented instead, so a fingerprint read unlocks iMonitor first; the
+other app's request can be retried once the lock is gone. The default password
+is **universe42**. On the first lock, if no
 custom password is configured, iMonitor opens a setup panel: set a custom
 password or continue with the default. The same panel is available later under
 **Settings › Screen Lock** with **Set Password…** / **Change Password…**;

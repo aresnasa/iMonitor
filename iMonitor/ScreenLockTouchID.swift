@@ -13,6 +13,10 @@ import LocalAuthentication
 final class ScreenLockTouchIDAuthenticator {
     enum Result {
         case success
+        /// The system dismissed an in-flight prompt before it completed, for
+        /// example because another process presented its own biometric prompt.
+        /// The caller may retry while it still owns the screen.
+        case interrupted
         case failure(String)
     }
 
@@ -67,6 +71,8 @@ final class ScreenLockTouchIDAuthenticator {
                 self.isAuthenticating = false
                 if success {
                     completion(.success)
+                } else if let error = error as? LAError, error.code == .systemCancel {
+                    completion(.interrupted)
                 } else {
                     completion(.failure(Self.message(for: error)))
                 }
@@ -87,7 +93,7 @@ final class ScreenLockTouchIDAuthenticator {
             return "Touch ID failed. Type your password or try again."
         }
         switch error.code {
-        case .userCancel, .systemCancel, .appCancel:
+        case .userCancel, .appCancel:
             return "Touch ID canceled. Type your password or try again."
         case .authenticationFailed:
             return "Touch ID didn't match. Try again or type your password."

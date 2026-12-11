@@ -36,6 +36,14 @@ final class ScreenLockController: NSObject {
     private var isPresentingAlert = false
     private var passwordEditorController: ScreenLockPasswordEditorController?
     private let touchIDAuthenticator = ScreenLockTouchIDAuthenticator()
+    /// Pending automatic Touch ID re-request. Another process can take the
+    /// system biometric prompt away from the lock screen; the lock retries so
+    /// its own prompt is the one the next fingerprint read is matched against.
+    private var touchIDRetryWorkItem: DispatchWorkItem?
+    private var touchIDRetryCount = 0
+    /// Set once the user starts typing a password. Automatic Touch ID claims
+    /// stay out of the way until the user explicitly asks for Touch ID again.
+    private var isEnteringPassword = false
     private let powerAssertion = ScreenLockPowerAssertion()
 
     private override init() {
@@ -159,6 +167,8 @@ final class ScreenLockController: NSObject {
         lockModel.errorMessage = nil
         lockModel.touchIDAvailable = ScreenLockTouchIDAuthenticator.isAvailable
         lockModel.touchIDMessage = nil
+        cancelTouchIDRetries()
+        isEnteringPassword = false
         touchIDAuthenticator.cancel()
         passwordQueue.sync { self.passwordBuffer = "" }
         appBeforeLock = NSWorkspace.shared.frontmostApplication.flatMap {
@@ -177,6 +187,18 @@ final class ScreenLockController: NSObject {
         keepSystemAwake(true)
         AppLogger.info(
             "ScreenLock: locked (displays=\(windows.count), touchID=\(lockModel.touchIDAvailable))")
+
+        // Another app's biometric prompt may already be in front at lock time;
+        // its activation notification fired before the lock was up. Take that
+        // prompt over too, so the user cannot authenticate the other app while
+        // the lock is displayed.
+        if lockModel.touchIDAvailable, !isEnteringPassword,
+            !touchIDAuthenticator.isAuthenticating,
+            let previous = appBeforeLock, Self.isBiometricUIApplication(previous)
+        {
+            AppLogger.info("ScreenLock: taking over the Touch ID prompt that was already up")
+            claimTouchIDPrompt()
+        }
     }
 
     func unlock(restoreUserContext: Bool = true) {
@@ -186,6 +208,8 @@ final class ScreenLockController: NSObject {
         // Restore input first: the cover windows should not disappear while the
         // underlying app still cannot receive events.
         stopInputTap()
+        cancelTouchIDRetries()
+        isEnteringPassword = false
         touchIDAuthenticator.cancel()
         lockModel.passwordLength = 0
         lockModel.errorMessage = nil
@@ -238,9 +262,23 @@ final class ScreenLockController: NSObject {
 
     // MARK: - Touch ID
 
-    private func authenticateWithTouchID() {
+    /// The fingerprint button is an explicit choice: it restores Touch ID even
+    /// if the user had started typing a password, and resets the retry budget.
+    private func touchIDButtonPressed() {
         guard isLocked else { return }
-        AppLogger.info("ScreenLock: Touch ID prompt requested")
+        isEnteringPassword = false
+        authenticateWithTouchID()
+    }
+
+    private func authenticateWithTouchID(isRetry: Bool = false) {
+        guard isLocked else { return }
+        if !isRetry {
+            cancelTouchIDRetries()
+        }
+        AppLogger.info(
+            isRetry
+                ? "ScreenLock: re-claiming the Touch ID prompt"
+                : "ScreenLock: Touch ID prompt requested")
         lockModel.touchIDMessage = "Waiting for Touch ID…"
         touchIDAuthenticator.authenticate { [weak self] result in
             // The authenticator calls back on the main queue.
@@ -248,13 +286,54 @@ final class ScreenLockController: NSObject {
             switch result {
             case .success:
                 AppLogger.info("ScreenLock: Touch ID authenticated")
+                self.cancelTouchIDRetries()
                 self.lockModel.touchIDMessage = nil
                 self.requestUnlock()
+            case .interrupted:
+                // Another process presented a biometric prompt and the system
+                // dismissed ours. The lock screen outranks it: re-assert the
+                // lock prompt so the next fingerprint read unlocks iMonitor.
+                AppLogger.info("ScreenLock: Touch ID prompt was taken over; retrying")
+                self.scheduleTouchIDRetry()
             case .failure(let message):
                 AppLogger.warn("ScreenLock: Touch ID failed: \(message)")
+                self.cancelTouchIDRetries()
                 self.lockModel.touchIDMessage = message
             }
         }
+    }
+
+    /// The system allows one biometric prompt at a time. When it interrupts the
+    /// lock screen's evaluation, re-claim the prompt after a short delay. The
+    /// retry count is bounded: if the competing app keeps asking, endless
+    /// ping-ponging would make the sensor unusable.
+    private func scheduleTouchIDRetry() {
+        touchIDRetryWorkItem?.cancel()
+        touchIDRetryWorkItem = nil
+        guard !isEnteringPassword else { return }
+        guard touchIDRetryCount < Self.touchIDRetryLimit else {
+            touchIDRetryCount = 0
+            lockModel.touchIDMessage =
+                "Touch ID is in use by another app. Try again or type your password."
+            AppLogger.warn("ScreenLock: giving up on re-claiming the Touch ID prompt")
+            return
+        }
+        touchIDRetryCount += 1
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.isLocked, !self.isEnteringPassword else { return }
+            self.touchIDRetryWorkItem = nil
+            self.activateWindows()
+            self.authenticateWithTouchID(isRetry: true)
+        }
+        touchIDRetryWorkItem = work
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + Self.touchIDRetryDelay, execute: work)
+    }
+
+    private func cancelTouchIDRetries() {
+        touchIDRetryWorkItem?.cancel()
+        touchIDRetryWorkItem = nil
+        touchIDRetryCount = 0
     }
 
     /// Starting to type a password cancels a visible Touch ID prompt so the
@@ -262,6 +341,8 @@ final class ScreenLockController: NSObject {
     private func cancelTouchIDForPasswordEntry() {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.isLocked else { return }
+            self.isEnteringPassword = true
+            self.cancelTouchIDRetries()
             self.touchIDAuthenticator.cancel()
             self.lockModel.touchIDMessage = nil
         }
@@ -407,6 +488,7 @@ final class ScreenLockController: NSObject {
             } else {
                 self.passwordBuffer = ""
                 DispatchQueue.main.async {
+                    self.isEnteringPassword = false
                     self.lockModel.passwordLength = 0
                     self.lockModel.errorMessage = "Incorrect password"
                     NSHapticFeedbackManager.defaultPerformer.perform(
@@ -440,7 +522,7 @@ final class ScreenLockController: NSObject {
             let hostingView = NSHostingView(
                 rootView: ScreenLockView(
                     lockModel: lockModel,
-                    onTouchID: { [weak self] in self?.authenticateWithTouchID() }))
+                    onTouchID: { [weak self] in self?.touchIDButtonPressed() }))
             if #available(macOS 13.0, *) {
                 hostingView.sizingOptions = []
             }
@@ -517,7 +599,8 @@ final class ScreenLockController: NSObject {
     /// text field in that app would otherwise enable Secure Event Input and
     /// prevent the tap from seeing the keyboard. System UI (login window,
     /// screensaver, SecurityAgent) is the exception: it must be allowed through,
-    /// and the input tap must go with it.
+    /// and the input tap must go with it. A biometric prompt from another app is
+    /// dismissed and replaced by the lock screen's own Touch ID prompt.
     private func anotherAppDidActivate(_ notification: Notification) {
         guard isLocked,
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey]
@@ -531,11 +614,24 @@ final class ScreenLockController: NSObject {
         // The Touch ID prompt is hosted by coreautha. Reclaiming activation (or
         // releasing the lock) while it is up dismisses the prompt before the
         // user can touch the sensor, so leave it in front during evaluation.
-        if touchIDAuthenticator.isAuthenticating,
-            Self.biometricUIBundleIdentifiers.contains(bundleID)
-                || Self.biometricUIExecutables.contains(executable)
-        {
-            AppLogger.info("ScreenLock: leaving the Touch ID prompt in front")
+        if Self.isBiometricUIApplication(app) {
+            if touchIDAuthenticator.isAuthenticating {
+                AppLogger.info("ScreenLock: leaving the Touch ID prompt in front")
+                return
+            }
+
+            // The lock screen outranks other apps for Touch ID. Dismiss the
+            // foreign prompt and immediately present ours again, so the next
+            // fingerprint read unlocks iMonitor. The other app's request was
+            // interrupted and can be retried after the lock is gone.
+            if lockModel.touchIDAvailable, !isEnteringPassword {
+                AppLogger.info(
+                    "ScreenLock: another app requested Touch ID; reclaiming the prompt")
+                claimTouchIDPrompt()
+            } else {
+                AppLogger.info("ScreenLock: dismissing another app's Touch ID prompt")
+                activateWindows()
+            }
             return
         }
 
@@ -557,6 +653,25 @@ final class ScreenLockController: NSObject {
             "ScreenLock: re-activating the lock over \(app.localizedName ?? "another app")")
         activateWindows()
     }
+
+    /// Puts the lock screen back in front, which dismisses the competing
+    /// prompt, and immediately asks for Touch ID again.
+    private func claimTouchIDPrompt() {
+        cancelTouchIDRetries()
+        activateWindows()
+        authenticateWithTouchID(isRetry: true)
+    }
+
+    /// Whether the process is the system agent that hosts biometric prompts.
+    private static func isBiometricUIApplication(_ app: NSRunningApplication) -> Bool {
+        let bundleID = app.bundleIdentifier ?? ""
+        let executable = app.executableURL?.lastPathComponent ?? ""
+        return biometricUIBundleIdentifiers.contains(bundleID)
+            || biometricUIExecutables.contains(executable)
+    }
+
+    private static let touchIDRetryLimit = 3
+    private static let touchIDRetryDelay: TimeInterval = 0.25
 
     /// The biometric prompt process. It is deliberately separate from the
     /// system UI list below: that list releases the lock, which must not happen
