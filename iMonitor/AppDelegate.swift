@@ -1159,14 +1159,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // The button only hides the alert; the update keeps running.
         alert.buttons.first?.action = #selector(dismissUpdatingAlertFromButton(_:))
         alert.buttons.first?.target = self
+        // Size the accessory view before either presentation style; without
+        // this, beginSheetModal shows the alert with no visible accessory.
+        alert.layout()
         updatingAlert = alert
         if let panel = panel, panel.isVisible {
             alert.beginSheetModal(for: panel) { _ in }
         } else {
             NSApp.activate(ignoringOtherApps: true)
-            alert.layout()
             alert.window.center()
             alert.window.makeKeyAndOrderFront(nil)
+        }
+        if bar.isIndeterminate {
+            bar.startAnimation(nil)
         }
     }
 
@@ -1182,7 +1187,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         bar.maxValue = 1
         bar.doubleValue = 0
         bar.isIndeterminate = true
-        bar.startAnimation(nil)
         let label = NSTextField(labelWithString: "")
         label.frame = NSRect(x: 296, y: 2, width: 44, height: 16)
         label.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
