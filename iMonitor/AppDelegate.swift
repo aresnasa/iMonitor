@@ -970,6 +970,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Homebrew when this install is managed by the cask.
     func performUpdate() {
         guard !updateManager.isBusy else { return }
+        isUpdateProgressDismissed = false
 
         updateManager.checkForUpdate { [weak self] result in
             guard let self = self else { return }
@@ -1040,11 +1041,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             case .success(let release):
                 guard let release = release else { return }
                 AppLogger.info("Auto-update: downloading v\(release.version) from GitHub")
+                self.isUpdateProgressDismissed = false
                 self.startUpdate(method: .github, release: release, automatic: true)
             case .failure(let error):
                 AppLogger.warn(
                     "Auto-update check failed (\(error.localizedDescription))")
                 if self.updateManager.canUpdateViaBrew {
+                    self.isUpdateProgressDismissed = false
                     self.startUpdate(method: .homebrew, release: nil, automatic: true)
                 }
             }
@@ -1054,6 +1057,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Update UI helpers
 
     private var updatingAlert: NSAlert?
+    /// Set when the user hides the progress alert during an update. Later
+    /// stage messages must not pop it back up (one click is enough), while the
+    /// update itself keeps running and relaunches when done.
+    private var isUpdateProgressDismissed = false
 
     private func presentUpdateCheckFailure(_ error: UpdateManager.UpdateError) {
         let alert = NSAlert()
@@ -1126,6 +1133,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentUpdatingSheet(message: String) {
+        // Once hidden for this update attempt, stay hidden: the update keeps
+        // running in the background and relaunches automatically.
+        guard !isUpdateProgressDismissed else { return }
         if let alert = updatingAlert {
             alert.informativeText = message
             return
@@ -1134,10 +1144,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         alert.alertStyle = .informational
         alert.messageText = "Updating iMonitor…"
         alert.informativeText = message + "\nThe app will relaunch automatically when done."
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Hide")
         // Non-blocking: don't use runModal here, or the main queue could stop
         // draining and the update completion would never dismiss the alert.
-        // The button only dismisses the alert; the update keeps running.
+        // The button only hides the alert; the update keeps running.
         alert.buttons.first?.action = #selector(dismissUpdatingAlertFromButton(_:))
         alert.buttons.first?.target = self
         updatingAlert = alert
@@ -1152,6 +1162,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func dismissUpdatingAlertFromButton(_ sender: AnyObject?) {
+        isUpdateProgressDismissed = true
         dismissUpdatingSheet()
     }
 
