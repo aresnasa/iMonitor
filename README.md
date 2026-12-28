@@ -172,6 +172,15 @@ brew install --cask imonitor
 
 Download the latest zip from [Releases](https://github.com/aresnasa/iMonitor/releases/latest), extract, and move `iMonitor.app` to `/Applications`.
 
+## Updating
+
+**Check for Updates…** (gear menu or menu-bar menu) asks GitHub for the latest release and compares it with the running version. Two automatic update paths are supported:
+
+- **Homebrew**: if iMonitor was installed with the Homebrew cask, the update runs `brew update && brew upgrade --cask imonitor` and relaunches.
+- **GitHub download**: for manual installs, the app downloads the release DMG from GitHub, verifies and mounts it, replaces the installed `iMonitor.app`, and relaunches.
+
+When both paths are available (Homebrew install), you can pick either; if the Homebrew upgrade fails the app offers to retry via the GitHub download.
+
 ## Build from Source
 
 1. Install [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`

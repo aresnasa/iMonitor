@@ -629,11 +629,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Check for Updates…
         let updateItem = NSMenuItem(
-            title: updateManager.isUpdating ? "Updating…" : "Check for Updates…",
+            title: updateManager.isBusy ? "Checking for Updates…" : "Check for Updates…",
             action: #selector(performUpdateFromMenu(_:)),
             keyEquivalent: "")
         updateItem.target = self
-        updateItem.isEnabled = !updateManager.isUpdating
+        updateItem.isEnabled = !updateManager.isBusy
         menu.addItem(updateItem)
 
         menu.addItem(NSMenuItem.separator())
@@ -946,26 +946,95 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hiddenBarController?.expandMenuBar()
     }
 
-    /// Run the Homebrew self-update flow and relaunch on success.
-    /// Shows an alert on failure with an option to open Terminal for manual update.
+    /// Check GitHub for a newer release, then update via Homebrew (when the
+    /// app was installed with the cask) or by downloading the DMG from GitHub.
     func performUpdate() {
-        guard !updateManager.isUpdating else { return }
+        guard !updateManager.isBusy else { return }
 
-        // If the app isn't running from /Applications, warn early — the
-        // upgrade would install to /Applications but this running copy
-        // wouldn't be the one replaced, and the relaunch path would be wrong.
-        if Bundle.main.bundlePath != UpdateManager.installedAppPath {
-            presentAlert(
-                title: "Self-update unavailable",
-                message: UpdateManager.UpdateError.notInstalledViaBrew.errorDescription ?? "",
-                buttons: ["OK"]
-            )
-            return
+        updateManager.checkForUpdate { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .failure(let error):
+                self.presentUpdateCheckFailure(error)
+            case .success(let release):
+                guard let release = release else {
+                    self.presentAlert(
+                        title: "You're up to date",
+                        message:
+                            "iMonitor v\(self.updateManager.currentVersion) is the latest version.",
+                        buttons: ["OK"])
+                    return
+                }
+                self.presentUpdateAvailable(release)
+            }
         }
+    }
 
+    // MARK: - Update UI helpers
+
+    private var updatingAlert: NSAlert?
+
+    private func presentUpdateCheckFailure(_ error: UpdateManager.UpdateError) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Unable to check for updates"
+        alert.informativeText = error.errorDescription ?? "Unknown error."
+        alert.addButton(withTitle: "Open Releases Page")
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            NSWorkspace.shared.open(UpdateManager.releasesPageURL)
+        }
+    }
+
+    /// Offer the update methods that are available for this install.
+    private func presentUpdateAvailable(_ release: UpdateManager.ReleaseInfo) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "iMonitor \(release.version) is available"
+
+        if updateManager.canUpdateViaBrew {
+            alert.informativeText =
+                "You have v\(updateManager.currentVersion), installed via Homebrew.\n"
+                + "Update with Homebrew, or download the DMG directly from GitHub Releases."
+            // NSAlert makes the first added button the default (rightmost);
+            // Cancel goes last so it sits on the left.
+            alert.addButton(withTitle: "Update with Homebrew")
+            alert.addButton(withTitle: "Download from GitHub")
+            alert.addButton(withTitle: "Cancel")
+            switch runModal(alert) {
+            case .alertFirstButtonReturn:
+                startUpdate(method: .homebrew, release: release)
+            case .alertSecondButtonReturn:
+                startUpdate(method: .github, release: release)
+            default:
+                break
+            }
+        } else {
+            alert.informativeText =
+                "You have v\(updateManager.currentVersion).\n"
+                + "iMonitor will download the DMG from GitHub Releases, replace the installed app, "
+                + "and relaunch automatically."
+            alert.addButton(withTitle: "Download & Install from GitHub")
+            alert.addButton(withTitle: "Cancel")
+            if runModal(alert) == .alertFirstButtonReturn {
+                startUpdate(method: .github, release: release)
+            }
+        }
+    }
+
+    private func runModal(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal()
+    }
+
+    private func startUpdate(method: UpdateManager.UpdateMethod, release: UpdateManager.ReleaseInfo)
+    {
         updateManager.performUpdate(
-            onProgress: { [weak self] in
-                self?.presentUpdatingSheet()
+            method: method,
+            release: release,
+            onProgress: { [weak self] message in
+                self?.presentUpdatingSheet(message: message)
             },
             onComplete: { [weak self] result in
                 self?.dismissUpdatingSheet()
@@ -974,26 +1043,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     // Relaunch is already scheduled by UpdateManager.
                     break
                 case .failure(let error):
-                    self?.presentUpdateFailure(error)
+                    self?.presentUpdateFailure(error, method: method, release: release)
                 }
             }
         )
     }
 
-    // MARK: - Update UI helpers
-
-    private var updatingAlert: NSAlert?
-
-    private func presentUpdatingSheet() {
+    private func presentUpdatingSheet(message: String) {
+        if let alert = updatingAlert {
+            alert.informativeText = message
+            return
+        }
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = "Updating iMonitor…"
-        alert.informativeText =
-            "Running `brew update && brew upgrade --cask imonitor`.\nThe app will relaunch automatically when done."
+        alert.informativeText = message + "\nThe app will relaunch automatically when done."
         alert.addButton(withTitle: "Cancel")
-        // Non-blocking: run modal-ish via a detached panel so brew keeps running.
-        // We don't actually cancel the brew process — the button just dismisses
-        // the alert; the update will still complete in the background.
+        // Non-blocking: run modal-ish via a detached panel so the update keeps
+        // running. We don't actually cancel the update — the button just
+        // dismisses the alert; the update will still complete in the background.
         alert.buttons.first?.action = #selector(dismissUpdatingAlertFromButton(_:))
         alert.buttons.first?.target = self
         updatingAlert = alert
@@ -1023,17 +1091,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func presentUpdateFailure(_ error: UpdateManager.UpdateError) {
+    private func presentUpdateFailure(
+        _ error: UpdateManager.UpdateError,
+        method: UpdateManager.UpdateMethod,
+        release: UpdateManager.ReleaseInfo
+    ) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Update failed"
         alert.informativeText = error.errorDescription ?? "Unknown error."
-        alert.addButton(withTitle: "Open in Terminal")
-        alert.addButton(withTitle: "OK")
-        NSApp.activate(ignoringOtherApps: true)
-        let response = alert.runModal()
-        if response == .alertFirstButtonReturn {
-            openTerminalForManualUpdate()
+        switch method {
+        case .homebrew:
+            alert.addButton(withTitle: "Download from GitHub Instead")
+            alert.addButton(withTitle: "Open in Terminal")
+            alert.addButton(withTitle: "OK")
+        case .github:
+            alert.addButton(withTitle: "Open Releases Page")
+            alert.addButton(withTitle: "OK")
+        }
+        let response = runModal(alert)
+        switch response {
+        case .alertFirstButtonReturn:
+            if method == .homebrew {
+                startUpdate(method: .github, release: release)
+            } else {
+                NSWorkspace.shared.open(UpdateManager.releasesPageURL)
+            }
+        case .alertSecondButtonReturn:
+            if method == .homebrew {
+                openTerminalForManualUpdate()
+            }
+        default:
+            break
         }
     }
 
