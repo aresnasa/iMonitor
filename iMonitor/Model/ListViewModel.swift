@@ -5,6 +5,7 @@ enum SortField: String, CaseIterable {
     case memory = "MEM"
     case network = "NET"
     case gpu = "GPU"
+    case disk = "DISK"
 
     var displayName: String { rawValue }
 }
@@ -42,6 +43,8 @@ class ListViewModel: ObservableObject {
                 items[i].cpuUsage = newItem.cpuUsage
                 items[i].memoryUsed = newItem.memoryUsed
                 items[i].gpuUsage = newItem.gpuUsage
+                items[i].diskReadBytes = newItem.diskReadBytes
+                items[i].diskWriteBytes = newItem.diskWriteBytes
             } else {
                 items.append(newItem)
             }
@@ -79,6 +82,10 @@ class ListViewModel: ObservableObject {
                 order = Self.compare(lhs.gpuUsage, rhs.gpuUsage)
             case .network:
                 order = Self.compare(lhs.inBytes + lhs.outBytes, rhs.inBytes + rhs.outBytes)
+            case .disk:
+                order = Self.compare(
+                    lhs.diskReadBytes + lhs.diskWriteBytes,
+                    rhs.diskReadBytes + rhs.diskWriteBytes)
             }
             // Ties always fall back to name A→Z, whatever the metric direction.
             if order == .orderedSame { return lhs.name < rhs.name }

@@ -53,10 +53,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Default size for the first run; afterwards the panel frame is autosaved
     /// under `panelFrameAutosaveName`, size and position both.
-    private static let defaultPanelSize = NSSize(width: 420, height: 460)
-    /// Content floor: narrower and the fixed CPU/MEM/GPU/network columns run
-    /// out of room and their labels start stacking letters vertically.
-    private static let minimumPanelSize = NSSize(width: 380, height: 260)
+    private static let defaultPanelSize = NSSize(width: 580, height: 460)
+    /// Content floor: narrower and the fixed CPU/MEM/GPU/network/disk columns
+    /// run out of room and their labels start stacking letters vertically.
+    private static let minimumPanelSize = NSSize(width: 560, height: 260)
     /// Upper bound for the content, user-resized or restored. A remembered frame
     /// can be corrupt (a resize that ran past the screen, a display that is
     /// gone); restoring it unchecked leaves the settings section - the content's
@@ -402,11 +402,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let memTotal = formatBytes(Int(systemDataModel.memoryTotal))
         let upStr = formatBytes(statusDataModel.totalOutBytes) + "/s"
         let dnStr = formatBytes(statusDataModel.totalInBytes) + "/s"
+        let diskReadStr = formatBytes(Int(systemDataModel.diskReadBytesPerSec.rounded())) + "/s"
+        let diskWriteStr = formatBytes(Int(systemDataModel.diskWriteBytesPerSec.rounded())) + "/s"
 
         statusBarItem.button?.toolTip = """
             CPU: \(cpuPct)%
             Memory: \(memUsed)/\(memTotal) (\(memPct)%)
             GPU: \(gpuPct)%
+            Disk Read: \(diskReadStr)
+            Disk Write: \(diskWriteStr)
             ↑ Upload: \(upStr)
             ↓ Download: \(dnStr)
             """

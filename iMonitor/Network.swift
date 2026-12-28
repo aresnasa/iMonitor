@@ -114,15 +114,19 @@ class Network {
                 e.cpuUsage = res.cpuUsage
                 e.memoryUsed = res.memoryUsed
                 e.gpuUsage = res.gpuUsage
+                e.diskReadBytes = Int(res.diskReadBytes)
+                e.diskWriteBytes = Int(res.diskWriteBytes)
             }
             return e
         }
 
-        // Add system-only processes (no network activity but with CPU/Mem/GPU usage)
+        // Add system-only processes (no network activity but with CPU/Mem/GPU/Disk usage)
         let systemOnlyEntities: [ProcessEntity] = resources.compactMap {
             pid, res -> ProcessEntity? in
             guard !nettopPids.contains(pid) else { return nil }
-            guard res.cpuUsage >= 0.001 || res.memoryUsed >= 50_000_000 || res.gpuUsage >= 0.001
+            guard
+                res.cpuUsage >= 0.001 || res.memoryUsed >= 50_000_000 || res.gpuUsage >= 0.001
+                    || res.diskReadBytes > 0 || res.diskWriteBytes > 0
             else { return nil }
             return ProcessEntity(
                 pid: pid,
@@ -131,7 +135,9 @@ class Network {
                 outBytes: 0,
                 cpuUsage: res.cpuUsage,
                 memoryUsed: res.memoryUsed,
-                gpuUsage: res.gpuUsage
+                gpuUsage: res.gpuUsage,
+                diskReadBytes: Int(res.diskReadBytes),
+                diskWriteBytes: Int(res.diskWriteBytes)
             )
         }
 

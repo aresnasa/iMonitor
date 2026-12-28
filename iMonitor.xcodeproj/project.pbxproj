@@ -72,6 +72,7 @@
 		D698048EFF84EEE8ED168569 /* ScreenshotOCR.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4B68BCB24933CE21DB8565E /* ScreenshotOCR.swift */; };
 		DDAD386FB5D94153E942B41A /* ScreenLockController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60675CCF96353428E11B149 /* ScreenLockController.swift */; };
 		E1EAE86216AB91CAD695734F /* ScreenCapturePermission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 980E207389416142CAA901A4 /* ScreenCapturePermission.swift */; };
+		E6AA071989E6746583E70F3C /* SystemDiskIOSampler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5BC5E06D02AC5E94C374356 /* SystemDiskIOSampler.swift */; };
 		EF00C5C98EE42575FB036934 /* ScreenLockTouchID.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87B7A305A12CD0B61379DA86 /* ScreenLockTouchID.swift */; };
 		F3C3B23633E86DFF436B9013 /* NettopIPAggregator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 206723C2C26FCC4941161856 /* NettopIPAggregator.swift */; };
 		FC7EDA245F405C0C7769831E /* NotchOverflow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F06DEA764E3B609D24E6B71 /* NotchOverflow.swift */; };
@@ -140,6 +141,7 @@
 		BF35BAD559567FD9102968B8 /* MenuBarManagerCompatibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarManagerCompatibility.swift; sourceTree = "<group>"; };
 		C1631F7BC15BA15D6C76BD7C /* RecordingIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingIndicator.swift; sourceTree = "<group>"; };
 		C35D9B493ACB68631336B3EA /* ExpandCollapseAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpandCollapseAction.swift; sourceTree = "<group>"; };
+		C5BC5E06D02AC5E94C374356 /* SystemDiskIOSampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemDiskIOSampler.swift; sourceTree = "<group>"; };
 		C6000C2555780235B42C5B3B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		CDFB079DC6ED8E4B13127C77 /* ScreenCaptureCompat.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ScreenCaptureCompat.m; sourceTree = "<group>"; };
 		D0757F189E0E5538F0066362 /* CaptureEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureEditor.swift; sourceTree = "<group>"; };
@@ -211,6 +213,7 @@
 				206723C2C26FCC4941161856 /* NettopIPAggregator.swift */,
 				65B44EE509AF585A4BAD28AB /* NettopRunner.swift */,
 				5002ACAE5BD6353E7CFA2D4B /* ProcessGPUSampler.swift */,
+				C5BC5E06D02AC5E94C374356 /* SystemDiskIOSampler.swift */,
 				9FD928B9627F2D3CFF44DFB6 /* SystemMonitor.swift */,
 			);
 			path = Service;
@@ -451,6 +454,7 @@
 				3AC177B497FB429C5271E2FF /* StatusDataModel.swift in Sources */,
 				A5A256A3DC92704BEC98E9DB /* Store.swift in Sources */,
 				47317753BBB1D0935EE73079 /* SystemDataModel.swift in Sources */,
+				E6AA071989E6746583E70F3C /* SystemDiskIOSampler.swift in Sources */,
 				BEADC74B01EF371EDEA26146 /* SystemItemClickForwarder.swift in Sources */,
 				3F360029FD2DFB5A2F9B6A2B /* SystemMonitor.swift in Sources */,
 				AAB84D77962E2FAE195CF014 /* ThemeModel.swift in Sources */,
@@ -488,7 +492,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 0.5.30;
+				MARKETING_VERSION = 0.5.31;
 				OTHER_CFLAGS = (
 					"$(inherited)",
 					"-fobjc-arc",
@@ -647,7 +651,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 0.5.30;
+				MARKETING_VERSION = 0.5.31;
 				OTHER_CFLAGS = (
 					"$(inherited)",
 					"-fobjc-arc",

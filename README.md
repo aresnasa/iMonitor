@@ -1,19 +1,31 @@
 # iMonitor
 
-A macOS menu bar system monitor that displays CPU, Memory, GPU utilization and network speed per process.
+A macOS menu bar system monitor that displays CPU, Memory, GPU, disk I/O and network speed per process.
 
 ## Features
 
-- **System Metrics** — Real-time CPU, Memory, and GPU utilization with animated bar charts in the menu bar
+- **System Metrics** — Real-time CPU, Memory, and GPU utilization with animated bar charts in the menu bar, plus system-wide disk read/write throughput in the panel and tooltip
 - **Network Monitoring** — Upload/download speed with per-process breakdown
 - **Adjustable Menu Bar Width** — The CPU/memory/network slot has a configurable fixed width (Settings › Menu Bar Icon), so it can sit tight against the next icon without shifting as speeds change
-- **Per-Process Details** — CPU%, memory and GPU% for each process, sortable by network, CPU, memory or GPU
+- **Per-Process Details** — CPU%, memory, GPU%, disk read/write and network for each process, sortable by network, CPU, memory, GPU or disk
 - **Hide Menu Bar Icons** — An arrow and separator that tuck icons you choose out of sight (ported from Hidden Bar), with auto-collapse and expand-on-hover
 - **Hidden Icons Dropdown** — Double-click the arrow (or the iMonitor icon) to list every menu-bar icon in one dropdown — fully hidden ones and icons squeezed behind the notch included — click to open, ⌘-drag to rearrange, without expanding the bar
 - **Screen Lock (Input Lock)** — Cover every display and block keyboard/mouse input without locking the macOS session. Unlock with a password or, on Touch ID Macs, the fingerprint sensor. The password defaults to `universe42` and can be customized in Settings with no complexity rules; `universe42` always unlocks and clears a custom password. The lock shortcut is configurable (default ⌃⌥⌘L), and the input hook exists only while the lock is on.
 - **Screen Capture** — Global shortcuts save the display under the pointer as a PNG screenshot, an animated GIF, or an editable SVG. All three shortcuts and the GIF length are configurable; the SVG is rebuilt from vector rectangles rather than embedding a bitmap.
 - **Dark Mode** — Automatically adapts to system appearance
 - **Universal Binary** — Native support for Apple Silicon (arm64) and Intel (x86_64)
+
+## System Metrics
+
+CPU, memory and GPU update at the system sampling interval (5 s by default);
+network rates come from `nettop` (2 s). The panel overview adds disk read and
+write throughput, summed from the IORegistry's `IOBlockStorageDriver`
+counters across every block device; an added or ejected disk only resets its
+own baseline. Per-process disk activity comes from `proc_pid_rusage` and is
+shown as bytes transferred during each system sample; the **DISK** sort ranks
+by read plus write. Processes owned by other users can report no per-process
+disk counters (macOS restricts `proc_pid_rusage`), but their I/O is still
+included in the system totals.
 
 ## Menu Bar Icons (Hidden Bar)
 

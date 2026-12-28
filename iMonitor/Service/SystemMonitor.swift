@@ -17,8 +17,14 @@ final class SystemMonitor {
     // Per-process CPU delta tracking: pid -> (total_ns, timestamp)
     private var prevProcessCpu: [Int: (totalNs: UInt64, time: TimeInterval)] = [:]
 
+    // Per-process disk delta tracking: pid -> (read_bytes, write_bytes)
+    private var prevProcessDisk: [Int: (read: UInt64, write: UInt64)] = [:]
+
     // Per-process GPU time, derived from the accelerator's user clients
     private let processGPUSampler = ProcessGPUSampler()
+
+    // System-wide disk throughput, derived from the block-storage drivers
+    private let systemDiskSampler = SystemDiskIOSampler()
 
     init(interval: Int) {
         self.interval = interval
@@ -33,6 +39,8 @@ final class SystemMonitor {
         // Take initial samples for baseline
         _ = sampleCPU()
         processGPUSampler.resetBaseline()
+        systemDiskSampler.resetBaseline()
+        _ = sampleSystemDiskIO()
         _ = sampleProcesses()
 
         let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -53,12 +61,15 @@ final class SystemMonitor {
         let cpu = sampleCPU()
         let (memUsed, memTotal) = sampleMemory()
         let (processes, gpu) = sampleProcesses()
+        let disk = sampleSystemDiskIO()
 
         let metrics = SystemMetrics(
             cpuUsage: cpu,
             memoryUsed: memUsed,
             memoryTotal: memTotal,
-            gpuUsage: gpu
+            gpuUsage: gpu,
+            diskReadBytesPerSec: disk.readBytesPerSecond,
+            diskWriteBytesPerSec: disk.writeBytesPerSecond
         )
 
         DispatchQueue.main.async {
@@ -200,7 +211,13 @@ final class SystemMonitor {
         return found ? maxUtilization : nil
     }
 
-    // MARK: - Per-Process CPU, GPU & Memory (delta-based CPU% and GPU%)
+    // MARK: - System disk I/O
+
+    private func sampleSystemDiskIO() -> SystemDiskIOSampler.Sample {
+        systemDiskSampler.sample()
+    }
+
+    // MARK: - Per-Process CPU, GPU, Memory & Disk I/O (delta-based)
 
     /// Returns the process rows plus the interval GPU utilization.
     ///
@@ -227,6 +244,7 @@ final class SystemMonitor {
         let now = ProcessInfo.processInfo.systemUptime
         var results: [ProcessResourceInfo] = []
         var currentCpu: [Int: (totalNs: UInt64, time: TimeInterval)] = [:]
+        var currentDisk: [Int: (read: UInt64, write: UInt64)] = [:]
 
         for i in 0..<count {
             let pid = pids[i]
@@ -252,18 +270,49 @@ final class SystemMonitor {
                 }
             }
 
+            // Compute per-process disk bytes for this interval from the
+            // cumulative rusage counters.
+            var diskReadBytes: UInt64 = 0
+            var diskWriteBytes: UInt64 = 0
+            if let disk = processDiskCounters(pid: pid) {
+                currentDisk[Int(pid)] = (disk.read, disk.write)
+                if let prev = prevProcessDisk[Int(pid)], disk.read >= prev.read,
+                    disk.write >= prev.write
+                {
+                    diskReadBytes = disk.read - prev.read
+                    diskWriteBytes = disk.write - prev.write
+                }
+            }
+
             results.append(
                 ProcessResourceInfo(
                     pid: Int(pid),
                     name: getProcessName(pid: pid),
                     cpuUsage: cpuPercent,
                     memoryUsed: UInt64(taskInfo.pti_resident_size),
-                    gpuUsage: Double(processGPU[Int(pid)] ?? 0)
+                    gpuUsage: Double(processGPU[Int(pid)] ?? 0),
+                    diskReadBytes: diskReadBytes,
+                    diskWriteBytes: diskWriteBytes
                 ))
         }
 
         prevProcessCpu = currentCpu
+        prevProcessDisk = currentDisk
         return (results, gpuUsage)
+    }
+
+    /// Cumulative bytes read from and written to disk by the process.
+    /// `proc_pid_rusage` fails for processes owned by other users (EPERM);
+    /// those simply report no per-process disk activity.
+    private func processDiskCounters(pid: pid_t) -> (read: UInt64, write: UInt64)? {
+        var info = rusage_info_v2()
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rebound in
+                proc_pid_rusage(pid, RUSAGE_INFO_V2, rebound)
+            }
+        }
+        guard result == 0 else { return nil }
+        return (info.ri_diskio_bytesread, info.ri_diskio_byteswritten)
     }
 
     private func getProcessName(pid: pid_t) -> String {
@@ -282,6 +331,8 @@ struct SystemMetrics {
     let memoryUsed: UInt64  // bytes
     let memoryTotal: UInt64  // bytes
     let gpuUsage: Double  // 0.0 - 1.0
+    let diskReadBytesPerSec: Double  // bytes/s
+    let diskWriteBytesPerSec: Double  // bytes/s
 }
 
 struct ProcessResourceInfo {
@@ -290,4 +341,6 @@ struct ProcessResourceInfo {
     let cpuUsage: Double  // 0.0 - N.0 (can exceed 1.0 for multi-thread)
     let memoryUsed: UInt64  // resident size in bytes
     let gpuUsage: Double  // 0.0 - N.0 (can exceed 1.0 on parallel command buffers)
+    let diskReadBytes: UInt64  // bytes read during the last sample interval
+    let diskWriteBytes: UInt64  // bytes written during the last sample interval
 }

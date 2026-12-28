@@ -244,7 +244,7 @@ struct ProcessColumnSettingsView: View {
                 HStack(spacing: 6) {
                     Text(column.displayName)
                         .font(.system(size: 11))
-                        .frame(width: 44, alignment: .leading)
+                        .frame(width: 72, alignment: .leading)
 
                     Spacer()
 

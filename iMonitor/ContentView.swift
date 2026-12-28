@@ -106,12 +106,22 @@ struct ContentView: View {
                     label: "GPU", pct: systemData.gpuUsage,
                     detail: formatPercent(systemData.gpuUsage), themeColors: themeModel.colors)
 
-                HStack {
-                    Spacer()
-                    Text("↑\(formatBytesCompact(bytes: statusData.totalOutBytes))/s")
+                HStack(spacing: 8) {
+                    Text("DISK")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .frame(width: 28, alignment: .leading)
+                    Text("R \(formatRate(systemData.diskReadBytesPerSec))")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.secondary)
-                    Text("↓\(formatBytesCompact(bytes: statusData.totalInBytes))/s")
+                    Text("W \(formatRate(systemData.diskWriteBytesPerSec))")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Text("↑\(formatRate(Double(statusData.totalOutBytes)))")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.secondary)
+                    Text("↓\(formatRate(Double(statusData.totalInBytes)))")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.secondary)
                 }
@@ -295,6 +305,15 @@ struct ContentView: View {
         return String(format: "%.0f%%", pct)
     }
 
+    /// Bytes-per-second label for the overview's network/disk lines. Zero is
+    /// shown as "0K/s" rather than the list's em-dash placeholder.
+    private func formatRate(_ bytesPerSecond: Double) -> String {
+        let bytes = Int(bytesPerSecond.rounded())
+        guard bytes > 0 else { return "0K/s" }
+        let text = formatBytesCompact(bytes: bytes)
+        return text == "—" ? "0K/s" : text + "/s"
+    }
+
     private func formatMem(_ used: UInt64, total: UInt64) -> String {
         guard total > 0 else { return "—" }
         let usedStr = formatMemValue(used)
@@ -364,7 +383,9 @@ struct ProcessRow: View {
         let appInfo = getAppInfo(pid: processEntity.pid, name: processEntity.name)
         let inActive = processEntity.inBytes > 0
         let outActive = processEntity.outBytes > 0
-        let anyActive = inActive || outActive
+        let diskReadActive = processEntity.diskReadBytes > 0
+        let diskWriteActive = processEntity.diskWriteBytes > 0
+        let anyActive = inActive || outActive || diskReadActive || diskWriteActive
 
         let total = processEntity.inBytes + processEntity.outBytes
         let totalRatio = maxTotal > 0 ? CGFloat(total) / CGFloat(maxTotal) : 0
@@ -408,8 +429,8 @@ struct ProcessRow: View {
         )
     }
 
-    /// One resource column: a small label (CPU / MEM / GPU, or a ↓ / ↑ arrow
-    /// for the network pair) before a monospaced value.
+    /// One resource column: a small label (CPU / MEM / GPU / R / W, or a ↓ / ↑
+    /// arrow for the network pair) before a monospaced value.
     @ViewBuilder
     private func metricColumn(
         _ column: ProcessColumn, inActive: Bool, outActive: Bool
@@ -442,6 +463,16 @@ struct ProcessRow: View {
                 labelFont: .system(size: 9),
                 value: formatBytesCompact(bytes: processEntity.outBytes),
                 active: outActive)
+        case .diskRead:
+            metricValue(
+                label: "R",
+                value: formatBytesCompact(bytes: processEntity.diskReadBytes),
+                active: processEntity.diskReadBytes > 0)
+        case .diskWrite:
+            metricValue(
+                label: "W",
+                value: formatBytesCompact(bytes: processEntity.diskWriteBytes),
+                active: processEntity.diskWriteBytes > 0)
         }
     }
 

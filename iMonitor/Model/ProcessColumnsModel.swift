@@ -8,6 +8,8 @@ enum ProcessColumn: String, CaseIterable, Identifiable {
     case networkDown
     case networkUp
     case gpu
+    case diskRead
+    case diskWrite
 
     var id: String { rawValue }
 
@@ -19,6 +21,8 @@ enum ProcessColumn: String, CaseIterable, Identifiable {
         case .gpu: return "GPU"
         case .networkDown: return "Down"
         case .networkUp: return "Up"
+        case .diskRead: return "Disk Read"
+        case .diskWrite: return "Disk Write"
         }
     }
 }
