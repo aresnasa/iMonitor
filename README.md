@@ -174,12 +174,14 @@ Download the latest zip from [Releases](https://github.com/aresnasa/iMonitor/rel
 
 ## Updating
 
-**Check for Updates…** (gear menu or menu-bar menu) asks GitHub for the latest release and compares it with the running version. Two automatic update paths are supported:
+iMonitor updates itself automatically by default: shortly after launch and then every 6 hours it checks GitHub for a new release, downloads the DMG, verifies and mounts it, replaces the installed `iMonitor.app`, and relaunches. Automatic updates run quietly unless the panel is visible, and can be turned off in **Settings › Updates**.
 
-- **Homebrew**: if iMonitor was installed with the Homebrew cask, the update runs `brew update && brew upgrade --cask imonitor` and relaunches.
-- **GitHub download**: for manual installs, the app downloads the release DMG from GitHub, verifies and mounts it, replaces the installed `iMonitor.app`, and relaunches.
+Two update paths are supported:
 
-When both paths are available (Homebrew install), you can pick either; if the Homebrew upgrade fails the app offers to retry via the GitHub download.
+- **GitHub download** (default): downloads the release DMG from GitHub Releases, verifies and mounts it, replaces the installed app, strips quarantine, and relaunches.
+- **Homebrew fallback**: if the GitHub path fails and iMonitor was installed with the Homebrew cask, it runs `brew update && brew upgrade --cask imonitor` and relaunches.
+
+**Check for Updates…** (gear menu or menu-bar menu) runs the same GitHub-first flow on demand, also falling back to Homebrew on failure.
 
 ## Build from Source
 

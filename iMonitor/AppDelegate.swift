@@ -28,6 +28,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var permissionOnboardingController: PermissionOnboardingController?
     private var didSetupMenuBarFeatures = false
     let updateManager = UpdateManager()
+    private var autoUpdateTimer: Timer?
+    /// Background self-update cadence: a 30-minute tick polls whether a
+    /// check is due, and an actual GitHub check runs at most every 6 hours
+    /// (persisted across restarts). The short tick means checks deferred
+    /// while the screen is locked happen soon after unlock.
+    private static let autoUpdateTickInterval: TimeInterval = 30 * 60
+    private static let autoUpdateInterval: TimeInterval = 6 * 60 * 60
+    private static let autoUpdateLaunchDelay: TimeInterval = 15
     // Screen lock: covers every display and blocks keyboard/mouse input without
     // asking macOS to lock the session. The input tap exists only while locked.
     let screenLockController = ScreenLockController.shared
@@ -152,6 +160,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // back. Cheap when it is still there (one boolean check).
             self?.hiddenBarController?.ensureArrowVisible()
         }
+
+        restartAutoUpdateSchedule()
 
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if self?.handleScreenLockShortcut(event) == true { return }
@@ -288,6 +298,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func preferencesChanged() {
         applyStatusBarWidth()
         syncMenuBarOverflowController()
+        restartAutoUpdateSchedule()
     }
 
     /// Settings-selected width of the stats slot, kept inside the range the
@@ -628,8 +639,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem.separator())
 
         // Check for Updates…
+        let updateTitle: String
+        if updateManager.isUpdating {
+            updateTitle = "Updating iMonitor…"
+        } else if updateManager.isChecking {
+            updateTitle = "Checking for Updates…"
+        } else {
+            updateTitle = "Check for Updates…"
+        }
         let updateItem = NSMenuItem(
-            title: updateManager.isBusy ? "Checking for Updates…" : "Check for Updates…",
+            title: updateTitle,
             action: #selector(performUpdateFromMenu(_:)),
             keyEquivalent: "")
         updateItem.target = self
@@ -946,16 +965,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hiddenBarController?.expandMenuBar()
     }
 
-    /// Check GitHub for a newer release, then update via Homebrew (when the
-    /// app was installed with the cask) or by downloading the DMG from GitHub.
+    /// Manual "Check for Updates…": checks GitHub for a newer release and
+    /// installs it from the GitHub DMG by default. Any failure falls back to
+    /// Homebrew when this install is managed by the cask.
     func performUpdate() {
         guard !updateManager.isBusy else { return }
 
         updateManager.checkForUpdate { [weak self] result in
             guard let self = self else { return }
             switch result {
-            case .failure(let error):
-                self.presentUpdateCheckFailure(error)
             case .success(let release):
                 guard let release = release else {
                     self.presentAlert(
@@ -965,7 +983,70 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                         buttons: ["OK"])
                     return
                 }
-                self.presentUpdateAvailable(release)
+                AppLogger.info("Manual update: GitHub download for v\(release.version)")
+                self.startUpdate(method: .github, release: release, automatic: false)
+            case .failure(let error):
+                if self.updateManager.canUpdateViaBrew {
+                    AppLogger.warn(
+                        "GitHub update check failed (\(error.localizedDescription)); falling back to Homebrew"
+                    )
+                    self.startUpdate(method: .homebrew, release: nil, automatic: false)
+                } else {
+                    self.presentUpdateCheckFailure(error)
+                }
+            }
+        }
+    }
+
+    // MARK: - Automatic self-update
+
+    /// (Re)arm the background self-update timer. Called at launch and after
+    /// the Settings toggle changes.
+    func restartAutoUpdateSchedule() {
+        autoUpdateTimer?.invalidate()
+        autoUpdateTimer = nil
+        guard AppConfig.autoUpdateEnabled else { return }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.autoUpdateLaunchDelay) {
+            [weak self] in
+            self?.autoUpdateCheckIfDue()
+        }
+
+        let timer = Timer(timeInterval: Self.autoUpdateTickInterval, repeats: true) {
+            [weak self] _ in
+            self?.autoUpdateCheckIfDue()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        autoUpdateTimer = timer
+    }
+
+    /// Throttled background check: silently installs a newer release via the
+    /// GitHub DMG, falling back to Homebrew if GitHub fails or is unreachable.
+    private func autoUpdateCheckIfDue() {
+        guard AppConfig.autoUpdateEnabled, !updateManager.isBusy,
+            !screenLockController.isLocked
+        else { return }
+        let now = Date().timeIntervalSince1970
+        if AppConfig.lastAutoUpdateCheck > 0,
+            now - AppConfig.lastAutoUpdateCheck < Self.autoUpdateInterval
+        {
+            return
+        }
+        AppConfig.lastAutoUpdateCheck = now
+
+        updateManager.checkForUpdate { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success(let release):
+                guard let release = release else { return }
+                AppLogger.info("Auto-update: downloading v\(release.version) from GitHub")
+                self.startUpdate(method: .github, release: release, automatic: true)
+            case .failure(let error):
+                AppLogger.warn(
+                    "Auto-update check failed (\(error.localizedDescription))")
+                if self.updateManager.canUpdateViaBrew {
+                    self.startUpdate(method: .homebrew, release: nil, automatic: true)
+                }
             }
         }
     }
@@ -987,63 +1068,58 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Offer the update methods that are available for this install.
-    private func presentUpdateAvailable(_ release: UpdateManager.ReleaseInfo) {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "iMonitor \(release.version) is available"
-
-        if updateManager.canUpdateViaBrew {
-            alert.informativeText =
-                "You have v\(updateManager.currentVersion), installed via Homebrew.\n"
-                + "Update with Homebrew, or download the DMG directly from GitHub Releases."
-            // NSAlert makes the first added button the default (rightmost);
-            // Cancel goes last so it sits on the left.
-            alert.addButton(withTitle: "Update with Homebrew")
-            alert.addButton(withTitle: "Download from GitHub")
-            alert.addButton(withTitle: "Cancel")
-            switch runModal(alert) {
-            case .alertFirstButtonReturn:
-                startUpdate(method: .homebrew, release: release)
-            case .alertSecondButtonReturn:
-                startUpdate(method: .github, release: release)
-            default:
-                break
-            }
-        } else {
-            alert.informativeText =
-                "You have v\(updateManager.currentVersion).\n"
-                + "iMonitor will download the DMG from GitHub Releases, replace the installed app, "
-                + "and relaunch automatically."
-            alert.addButton(withTitle: "Download & Install from GitHub")
-            alert.addButton(withTitle: "Cancel")
-            if runModal(alert) == .alertFirstButtonReturn {
-                startUpdate(method: .github, release: release)
-            }
-        }
-    }
-
     private func runModal(_ alert: NSAlert) -> NSApplication.ModalResponse {
         NSApp.activate(ignoringOtherApps: true)
         return alert.runModal()
     }
 
-    private func startUpdate(method: UpdateManager.UpdateMethod, release: UpdateManager.ReleaseInfo)
-    {
+    private func startUpdate(
+        method: UpdateManager.UpdateMethod,
+        release: UpdateManager.ReleaseInfo?,
+        automatic: Bool
+    ) {
         updateManager.performUpdate(
             method: method,
             release: release,
             onProgress: { [weak self] message in
-                self?.presentUpdatingSheet(message: message)
+                guard let self = self else { return }
+                // Automatic updates stay silent unless the user is looking at
+                // the panel; manual updates always show progress.
+                if !automatic || (self.panel?.isVisible ?? false) {
+                    self.presentUpdatingSheet(message: message)
+                }
             },
             onComplete: { [weak self] result in
-                self?.dismissUpdatingSheet()
+                guard let self = self else { return }
+                self.dismissUpdatingSheet()
                 switch result {
                 case .success:
-                    // Relaunch is already scheduled by UpdateManager.
-                    break
+                    AppLogger.info(
+                        "Update via \(method == .github ? "GitHub" : "Homebrew") finished")
                 case .failure(let error):
-                    self?.presentUpdateFailure(error, method: method, release: release)
+                    switch method {
+                    case .github:
+                        if self.updateManager.canUpdateViaBrew {
+                            AppLogger.warn(
+                                "GitHub update failed (\(error.localizedDescription)); falling back to Homebrew"
+                            )
+                            self.startUpdate(
+                                method: .homebrew, release: release, automatic: automatic)
+                        } else if automatic {
+                            AppLogger.error(
+                                "Auto-update failed: \(error.localizedDescription)")
+                        } else {
+                            self.presentUpdateFailure(error, triedHomebrew: false)
+                        }
+                    case .homebrew:
+                        if automatic {
+                            AppLogger.error(
+                                "Auto-update Homebrew fallback failed: \(error.localizedDescription)"
+                            )
+                        } else {
+                            self.presentUpdateFailure(error, triedHomebrew: true)
+                        }
+                    }
                 }
             }
         )
@@ -1059,18 +1135,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = "Updating iMonitor…"
         alert.informativeText = message + "\nThe app will relaunch automatically when done."
         alert.addButton(withTitle: "Cancel")
-        // Non-blocking: run modal-ish via a detached panel so the update keeps
-        // running. We don't actually cancel the update — the button just
-        // dismisses the alert; the update will still complete in the background.
+        // Non-blocking: don't use runModal here, or the main queue could stop
+        // draining and the update completion would never dismiss the alert.
+        // The button only dismisses the alert; the update keeps running.
         alert.buttons.first?.action = #selector(dismissUpdatingAlertFromButton(_:))
         alert.buttons.first?.target = self
         updatingAlert = alert
         if let panel = panel, panel.isVisible {
             alert.beginSheetModal(for: panel) { _ in }
         } else {
-            // No panel visible — show as a standalone window so the user gets feedback.
             NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
+            alert.layout()
+            alert.window.center()
+            alert.window.makeKeyAndOrderFront(nil)
         }
     }
 
@@ -1081,48 +1158,36 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func dismissUpdatingSheet() {
         guard let alert = updatingAlert else { return }
         updatingAlert = nil
-        if let panel = panel, panel.isVisible, panel.sheetParent != nil,
-            panel.attachedSheet === alert.window
-        {
+        if let panel = panel, panel.attachedSheet === alert.window {
             panel.endSheet(alert.window)
         } else {
-            NSApp.abortModal()
             alert.window.orderOut(nil)
         }
     }
 
-    private func presentUpdateFailure(
-        _ error: UpdateManager.UpdateError,
-        method: UpdateManager.UpdateMethod,
-        release: UpdateManager.ReleaseInfo
-    ) {
+    private func presentUpdateFailure(_ error: UpdateManager.UpdateError, triedHomebrew: Bool) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Update failed"
         alert.informativeText = error.errorDescription ?? "Unknown error."
-        switch method {
-        case .homebrew:
-            alert.addButton(withTitle: "Download from GitHub Instead")
+        if triedHomebrew {
             alert.addButton(withTitle: "Open in Terminal")
-            alert.addButton(withTitle: "OK")
-        case .github:
             alert.addButton(withTitle: "Open Releases Page")
             alert.addButton(withTitle: "OK")
-        }
-        let response = runModal(alert)
-        switch response {
-        case .alertFirstButtonReturn:
-            if method == .homebrew {
-                startUpdate(method: .github, release: release)
-            } else {
+            switch runModal(alert) {
+            case .alertFirstButtonReturn:
+                openTerminalForManualUpdate()
+            case .alertSecondButtonReturn:
+                NSWorkspace.shared.open(UpdateManager.releasesPageURL)
+            default:
+                break
+            }
+        } else {
+            alert.addButton(withTitle: "Open Releases Page")
+            alert.addButton(withTitle: "OK")
+            if runModal(alert) == .alertFirstButtonReturn {
                 NSWorkspace.shared.open(UpdateManager.releasesPageURL)
             }
-        case .alertSecondButtonReturn:
-            if method == .homebrew {
-                openTerminalForManualUpdate()
-            }
-        default:
-            break
         }
     }
 

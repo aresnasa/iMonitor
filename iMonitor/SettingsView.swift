@@ -30,6 +30,10 @@ struct SettingsView: View {
                     ScreenLockSettingsView()
                 }
 
+                SettingsSection(title: "Updates") {
+                    AutoUpdateSettingsView()
+                }
+
                 footer
             }
             .padding(20)
@@ -86,6 +90,31 @@ struct SettingsView: View {
         let logFile = dir.appendingPathComponent("imonitor.log")
         let fileToSelect = FileManager.default.fileExists(atPath: logFile.path) ? logFile.path : nil
         NSWorkspace.shared.selectFile(fileToSelect, inFileViewerRootedAtPath: dir.path)
+    }
+}
+
+/// Automatic self-update toggle. Enabled by default: checks GitHub shortly
+/// after launch and every 6 hours, installs from the GitHub DMG, and falls
+/// back to Homebrew when the GitHub path fails.
+private struct AutoUpdateSettingsView: View {
+    @State private var autoUpdateEnabled = AppConfig.autoUpdateEnabled
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Install updates automatically", isOn: $autoUpdateEnabled)
+                .onChange(of: autoUpdateEnabled) { newValue in
+                    AppConfig.autoUpdateEnabled = newValue
+                    AppDelegate.shared.restartAutoUpdateSchedule()
+                }
+            Text(
+                "Checks GitHub for a new release at launch and every 6 hours, installs it "
+                    + "from the GitHub DMG (falling back to Homebrew if available), and relaunches. "
+                    + "Disable to update only when you choose Check for Updates…"
+            )
+            .font(.system(size: 10))
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

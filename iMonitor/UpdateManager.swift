@@ -24,7 +24,7 @@ final class UpdateManager {
 
     // MARK: - Types
 
-    enum UpdateMethod {
+    enum UpdateMethod: Equatable {
         case homebrew
         case github
     }
@@ -180,6 +180,10 @@ final class UpdateManager {
     /// Ask the GitHub Releases API for the latest release and compare it with
     /// the running app's version.
     ///
+    /// The request is hard-bounded by short timeouts plus a watchdog, and the
+    /// completion is guaranteed to fire exactly once on the main thread, even
+    /// on a black-holed network — so the caller's busy state can never stick.
+    ///
     /// - Parameter completion: Always called on the main thread with `nil`
     ///   when the app is already up to date, or `ReleaseInfo` when a newer
     ///   version exists.
@@ -187,20 +191,29 @@ final class UpdateManager {
         guard !isBusy else { return }
         isChecking = true
         let current = currentVersion
-
-        var request = URLRequest(url: Self.latestReleaseURL)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("iMonitor/\(current)", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 20
+        let gate = CompletionGate()
 
         let finish: (Result<ReleaseInfo?, UpdateError>) -> Void = { [weak self] result in
+            guard gate.claim() else { return }
             DispatchQueue.main.async {
                 self?.isChecking = false
                 completion(result)
             }
         }
 
-        URLSession.shared.dataTask(with: request) { data, response, error in
+        var request = URLRequest(url: Self.latestReleaseURL)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("iMonitor/\(current)", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 15
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 25
+        config.waitsForConnectivity = false
+        let session = URLSession(configuration: config)
+
+        let task = session.dataTask(with: request) { data, response, error in
+            session.finishTasksAndInvalidate()
             if let error = error {
                 finish(.failure(.network(error.localizedDescription)))
                 return
@@ -245,7 +258,31 @@ final class UpdateManager {
             } catch {
                 finish(.failure(.invalidResponse))
             }
-        }.resume()
+        }
+        task.resume()
+
+        // Safety net: never let `isChecking` stay true if URLSession stalls.
+        // `finish` is one-shot, so if the task already completed this is a no-op.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20) {
+            finish(.failure(.network("The request to GitHub timed out.")))
+            task.cancel()
+            session.invalidateAndCancel()
+        }
+    }
+
+    /// One-shot latch for callbacks that can arrive from a URLSession task and
+    /// from a timeout watchdog; ensures the completion runs exactly once.
+    private final class CompletionGate {
+        private let lock = NSLock()
+        private var done = false
+
+        func claim() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if done { return false }
+            done = true
+            return true
+        }
     }
 
     // MARK: - Performing updates
@@ -254,8 +291,8 @@ final class UpdateManager {
     ///
     /// - Parameters:
     ///   - method: Homebrew upgrade or direct GitHub download.
-    ///   - release: The release to install. Used by the GitHub method and
-    ///     for version verification after Homebrew finishes.
+    ///   - release: The release to install. Required by the GitHub method;
+    ///     optional for Homebrew (used only for post-upgrade verification).
     ///   - onProgress: Called on the main thread with a user-facing status
     ///     message as the update advances.
     ///   - onComplete: Called on the main thread with the result. On success
@@ -263,7 +300,7 @@ final class UpdateManager {
     ///     so any UI shown should be dismissable or informational only.
     func performUpdate(
         method: UpdateMethod,
-        release: ReleaseInfo,
+        release: ReleaseInfo?,
         onProgress: @escaping (String) -> Void,
         onComplete: @escaping (Result<Void, UpdateError>) -> Void
     ) {
@@ -276,20 +313,28 @@ final class UpdateManager {
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            let result: Result<URL, UpdateError>
+            // nil URL means there is nothing new to relaunch into.
+            let result: Result<URL?, UpdateError>
             switch method {
             case .homebrew:
                 progress("Running `brew update && brew upgrade --cask \(Self.caskName)`…")
                 result = self.runBrewUpdate(release: release)
             case .github:
-                result = self.runGitHubUpdate(release: release, progress: progress)
+                if let release = release {
+                    result = self.runGitHubUpdate(release: release, progress: progress)
+                        .map { Optional($0) }
+                } else {
+                    result = .failure(.invalidResponse)
+                }
             }
             DispatchQueue.main.async {
                 self.isUpdating = false
                 switch result {
                 case .success(let appURL):
                     onComplete(.success(()))
-                    self.scheduleRelaunchAndTerminate(appPath: appURL.path)
+                    if let appURL = appURL {
+                        self.scheduleRelaunchAndTerminate(appPath: appURL.path)
+                    }
                 case .failure(let error):
                     onComplete(.failure(error))
                 }
@@ -298,10 +343,15 @@ final class UpdateManager {
     }
 
     /// Runs the actual brew commands synchronously. Returns the app bundle to
-    /// relaunch on success.
-    private func runBrewUpdate(release: ReleaseInfo) -> Result<URL, UpdateError> {
+    /// relaunch on success, or nil when brew had nothing to upgrade.
+    private func runBrewUpdate(release: ReleaseInfo?) -> Result<URL?, UpdateError> {
         guard Self.isInstalledViaBrew else { return .failure(.notInstalledViaBrew) }
         guard let brewPath = Self.resolveBrewPath() else { return .failure(.brewNotFound) }
+
+        let appURL = URL(fileURLWithPath: Self.installedAppPath)
+        let versionBefore =
+            Bundle(path: appURL.path)?
+            .infoDictionary?["CFBundleShortVersionString"] as? String
 
         // `brew update` then `brew upgrade --cask imonitor`.
         // We run them as a single shell invocation so `&&` short-circuits.
@@ -319,20 +369,29 @@ final class UpdateManager {
             return .failure(.brewCommandFailed(output: outcome.output))
         }
 
-        let appURL = URL(fileURLWithPath: Self.installedAppPath)
-        let installedVersion =
+        let versionAfter =
             Bundle(path: appURL.path)?
             .infoDictionary?["CFBundleShortVersionString"] as? String
-        if let installedVersion = installedVersion,
-            Self.compareVersions(installedVersion, release.version) == .orderedAscending
-        {
-            return .failure(
-                .brewCommandFailed(
-                    output:
-                        "Homebrew finished, but the installed app is still version \(installedVersion) (expected \(release.version)). "
-                        + "Try `brew update && brew upgrade --cask \(Self.caskName)` manually."))
+        if let release = release {
+            if let versionAfter = versionAfter,
+                Self.compareVersions(versionAfter, release.version) == .orderedAscending
+            {
+                return .failure(
+                    .brewCommandFailed(
+                        output:
+                            "Homebrew finished, but the installed app is still version \(versionAfter) (expected \(release.version)). "
+                            + "Try `brew update && brew upgrade --cask \(Self.caskName)` manually.")
+                )
+            }
+            return .success(appURL)
         }
-        return .success(appURL)
+        // Fallback path with no known target version: only relaunch when the
+        // bundle actually changed, so a no-op `brew upgrade` (already current)
+        // does not bounce the app every check cycle.
+        if versionBefore != versionAfter {
+            return .success(appURL)
+        }
+        return .success(nil)
     }
 
     /// Download the release DMG from GitHub, verify it, mount it, and replace
@@ -467,11 +526,12 @@ final class UpdateManager {
 
         var request = URLRequest(url: url)
         request.setValue("iMonitor", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 60
+        request.timeoutInterval = 30
 
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 900
+        config.timeoutIntervalForResource = 120
+        config.waitsForConnectivity = false
         let session = URLSession(configuration: config)
 
         let task = session.downloadTask(with: request) { tempURL, response, error in
@@ -507,7 +567,7 @@ final class UpdateManager {
         }
         task.resume()
 
-        if semaphore.wait(timeout: .now() + 960) == .timedOut {
+        if semaphore.wait(timeout: .now() + 150) == .timedOut {
             task.cancel()
             session.invalidateAndCancel()
             return .failure(.downloadFailed("The download timed out."))

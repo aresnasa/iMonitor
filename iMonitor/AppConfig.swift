@@ -86,6 +86,18 @@ enum AppConfig {
     @UserDefaultsWrapper(key: "menuBarItemSectionOverrides", default: [String: Bool]())
     static var menuBarItemSectionOverrides: [String: Bool]
 
+    // MARK: - Updates
+
+    /// Automatically check for and install new releases in the background, so
+    /// the user does not have to open the menu and click Check for Updates.
+    @UserDefaultsWrapper(key: "autoUpdateEnabled", default: true)
+    static var autoUpdateEnabled: Bool
+
+    /// `timeIntervalSince1970` of the last automatic check. Throttles checks
+    /// across restarts so rapid relaunches do not hammer GitHub.
+    @UserDefaultsWrapper(key: "lastAutoUpdateCheck", default: 0.0)
+    static var lastAutoUpdateCheck: Double
+
     // MARK: - Permission onboarding
 
     /// Whether the first-launch Accessibility walkthrough was dealt with -
