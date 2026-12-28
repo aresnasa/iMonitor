@@ -7,8 +7,9 @@ struct ThemeColor: Codable, Equatable {
     var alpha: Double
 
     var nsColor: NSColor {
-        NSColor(red: CGFloat(red), green: CGFloat(green),
-                blue: CGFloat(blue), alpha: CGFloat(alpha))
+        NSColor(
+            red: CGFloat(red), green: CGFloat(green),
+            blue: CGFloat(blue), alpha: CGFloat(alpha))
     }
 
     var color: Color {
@@ -20,6 +21,13 @@ struct ThemeColors: Equatable {
     var used: ThemeColor
     var overloaded: ThemeColor
     var free: ThemeColor
+
+    /// Fill color for a usage/rate bar at the given 0...1 fraction: the
+    /// `used` color normally, switching to `overloaded` past the shared
+    /// threshold. Keeps CPU/MEM/GPU and disk bars on one palette.
+    func barColor(for fraction: Double) -> Color {
+        fraction < ThemeModel.overloadedThreshold ? used.color : overloaded.color
+    }
 }
 
 enum ColorThemePreset: String, CaseIterable, Codable {

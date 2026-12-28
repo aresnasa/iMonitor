@@ -106,18 +106,26 @@ struct ContentView: View {
                     label: "GPU", pct: systemData.gpuUsage,
                     detail: formatPercent(systemData.gpuUsage), themeColors: themeModel.colors)
 
-                HStack(spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
                     Text("DISK")
                         .font(.system(size: 10, weight: .medium))
                         .foregroundColor(.secondary)
                         .frame(width: 28, alignment: .leading)
-                    Text("R \(formatRate(systemData.diskReadBytesPerSec))")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
-                    Text("W \(formatRate(systemData.diskWriteBytesPerSec))")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
-                    Spacer()
+                    VStack(spacing: 3) {
+                        DiskRateBarRow(
+                            direction: "R",
+                            fraction: systemData.diskReadFraction,
+                            detail: formatRate(systemData.diskReadBytesPerSec),
+                            themeColors: themeModel.colors)
+                        DiskRateBarRow(
+                            direction: "W",
+                            fraction: systemData.diskWriteFraction,
+                            detail: formatRate(systemData.diskWriteBytesPerSec),
+                            themeColors: themeModel.colors)
+                    }
+                    // Let the two bars absorb the remaining width instead of
+                    // a Spacer: GeometryReader rows need a concrete width.
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     Text("↑\(formatRate(Double(statusData.totalOutBytes)))")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(.secondary)
@@ -369,8 +377,49 @@ struct UsageBarRow: View {
     }
 
     private var barColor: Color {
-        if pct < ThemeModel.overloadedThreshold { return themeColors.used.color }
-        return themeColors.overloaded.color
+        themeColors.barColor(for: pct)
+    }
+}
+
+/// One compact bar for a disk rate (R or W). Length is the rate as a
+/// fraction of the shared recent-peak scale in `SystemDataModel`.
+struct DiskRateBarRow: View {
+    let direction: String
+    let fraction: Double
+    let detail: String
+    let themeColors: ThemeColors
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(direction)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundColor(.secondary)
+                .frame(width: 8, alignment: .leading)
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(themeColors.free.color)
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(barColor)
+                        .frame(width: geo.size.width * CGFloat(min(max(fraction, 0), 1)))
+                }
+            }
+            .frame(height: 6)
+
+            Text(detail)
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundColor(fraction >= ThemeModel.overloadedThreshold ? barColor : .secondary)
+                .frame(width: 46, alignment: .trailing)
+        }
+        .help("Disk \(direction == "R" ? "read" : "write") rate · bar relative to recent peak")
+    }
+
+    /// Same threshold and palette as the CPU/MEM/GPU bars: the fill (and its
+    /// value) turns to the overloaded color once the rate approaches the
+    /// recent peak.
+    private var barColor: Color {
+        themeColors.barColor(for: fraction)
     }
 }
 
