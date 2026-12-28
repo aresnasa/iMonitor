@@ -74,6 +74,9 @@ final class UpdateManager {
         let htmlURL: URL?
         let dmgURL: URL
         let dmgName: String
+        /// Asset size from the GitHub API, used as a fallback when the
+        /// download response lacks a Content-Length.
+        let dmgSize: Int64?
     }
 
     // MARK: - Constants
@@ -248,7 +251,8 @@ final class UpdateManager {
                     tag: payload.tag_name,
                     htmlURL: payload.html_url.flatMap(URL.init(string:)),
                     dmgURL: dmgURL,
-                    dmgName: asset.name
+                    dmgName: asset.name,
+                    dmgSize: asset.size
                 )
                 if Self.compareVersions(version, current) == .orderedDescending {
                     finish(.success(info))
@@ -295,6 +299,8 @@ final class UpdateManager {
     ///     optional for Homebrew (used only for post-upgrade verification).
     ///   - onProgress: Called on the main thread with a user-facing status
     ///     message as the update advances.
+    ///   - onDownloadProgress: Called on the main thread with the download
+    ///     fraction (0...1) as the DMG downloads.
     ///   - onComplete: Called on the main thread with the result. On success
     ///     the app will be terminated shortly after this callback returns,
     ///     so any UI shown should be dismissable or informational only.
@@ -302,6 +308,7 @@ final class UpdateManager {
         method: UpdateMethod,
         release: ReleaseInfo?,
         onProgress: @escaping (String) -> Void,
+        onDownloadProgress: @escaping (Double) -> Void,
         onComplete: @escaping (Result<Void, UpdateError>) -> Void
     ) {
         guard !isBusy else { return }
@@ -309,6 +316,9 @@ final class UpdateManager {
 
         let progress: (String) -> Void = { message in
             DispatchQueue.main.async { onProgress(message) }
+        }
+        let downloadProgress: (Double) -> Void = { fraction in
+            DispatchQueue.main.async { onDownloadProgress(fraction) }
         }
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -321,7 +331,12 @@ final class UpdateManager {
                 result = self.runBrewUpdate(release: release)
             case .github:
                 if let release = release {
-                    result = self.runGitHubUpdate(release: release, progress: progress)
+                    result =
+                        self
+                        .runGitHubUpdate(
+                            release: release, progress: progress,
+                            onDownloadProgress: downloadProgress
+                        )
                         .map { Optional($0) }
                 } else {
                     result = .failure(.invalidResponse)
@@ -398,7 +413,8 @@ final class UpdateManager {
     /// the installed app bundle.
     private func runGitHubUpdate(
         release: ReleaseInfo,
-        progress: @escaping (String) -> Void
+        progress: @escaping (String) -> Void,
+        onDownloadProgress: @escaping (Double) -> Void
     ) -> Result<URL, UpdateError> {
         let fm = FileManager.default
         let workDir = fm.temporaryDirectory.appendingPathComponent(
@@ -416,7 +432,10 @@ final class UpdateManager {
         let dmgName = release.dmgName.isEmpty ? "iMonitor.dmg" : release.dmgName
         let dmgURL = workDir.appendingPathComponent(dmgName)
         progress("Downloading iMonitor \(release.version) from GitHub…")
-        if case .failure(let error) = Self.download(url: release.dmgURL, to: dmgURL) {
+        if case .failure(let error) = Self.download(
+            url: release.dmgURL, to: dmgURL, expectedSize: release.dmgSize,
+            onProgress: onDownloadProgress)
+        {
             return .failure(error)
         }
 
@@ -497,6 +516,7 @@ final class UpdateManager {
         struct Asset: Decodable {
             let name: String
             let browser_download_url: String
+            let size: Int64?
         }
     }
 
@@ -517,12 +537,119 @@ final class UpdateManager {
         return assets.first(where: { $0.name.lowercased().hasSuffix(".dmg") })
     }
 
-    /// Synchronous download of a URL to a local file. Only call off the main
-    /// thread.
-    private static func download(url: URL, to destination: URL) -> Result<Void, UpdateError> {
+    /// Progress-reporting download delegate. Runs on the URLSession's serial
+    /// delegate queue; the caller's `onProgress` is expected to hop to main.
+    private final class FileDownloadDelegate: NSObject, URLSessionDownloadDelegate {
+        private let destination: URL
+        private let expectedSize: Int64?
+        private let onProgress: (Double) -> Void
+        private let semaphore: DispatchSemaphore
+        private let lock = NSLock()
+        private var lastReported: Double = -1
+        private var moveResult: Result<Void, UpdateError>?
+        private var finalResult: Result<Void, UpdateError>?
+
+        init(
+            destination: URL,
+            expectedSize: Int64?,
+            onProgress: @escaping (Double) -> Void,
+            semaphore: DispatchSemaphore
+        ) {
+            self.destination = destination
+            self.expectedSize = expectedSize
+            self.onProgress = onProgress
+            self.semaphore = semaphore
+        }
+
+        func result() -> Result<Void, UpdateError> {
+            lock.lock()
+            defer { lock.unlock() }
+            return finalResult ?? .failure(.downloadFailed("Download did not complete."))
+        }
+
+        private func report(_ raw: Double) {
+            let fraction = min(max(raw, 0), 1)
+            lock.lock()
+            let shouldReport = fraction - lastReported >= 0.01 || fraction >= 1
+            if shouldReport { lastReported = fraction }
+            lock.unlock()
+            if shouldReport { onProgress(fraction) }
+        }
+
+        func urlSession(
+            _ session: URLSession, downloadTask: URLSessionDownloadTask,
+            didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+            totalBytesExpectedToWrite: Int64
+        ) {
+            let total =
+                totalBytesExpectedToWrite > 0
+                ? totalBytesExpectedToWrite : (expectedSize ?? 0)
+            guard total > 0 else { return }
+            report(Double(totalBytesWritten) / Double(total))
+        }
+
+        func urlSession(
+            _ session: URLSession, downloadTask: URLSessionDownloadTask,
+            didFinishDownloadingTo location: URL
+        ) {
+            if let http = downloadTask.response as? HTTPURLResponse,
+                !(200..<300).contains(http.statusCode)
+            {
+                lock.lock()
+                moveResult = .failure(.downloadFailed("GitHub returned HTTP \(http.statusCode)."))
+                lock.unlock()
+                return
+            }
+            do {
+                let fm = FileManager.default
+                if fm.fileExists(atPath: destination.path) {
+                    try fm.removeItem(at: destination)
+                }
+                try fm.moveItem(at: location, to: destination)
+                report(1)
+                lock.lock()
+                moveResult = .success(())
+                lock.unlock()
+            } catch {
+                lock.lock()
+                moveResult = .failure(
+                    .downloadFailed(
+                        "Could not save the downloaded file: \(error.localizedDescription)"))
+                lock.unlock()
+            }
+        }
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?
+        ) {
+            let result: Result<Void, UpdateError>
+            if let error = error {
+                result = .failure(.downloadFailed(error.localizedDescription))
+            } else {
+                lock.lock()
+                let moved = moveResult
+                lock.unlock()
+                result = moved ?? .failure(.downloadFailed("The download did not produce a file."))
+            }
+            lock.lock()
+            finalResult = result
+            lock.unlock()
+            semaphore.signal()
+        }
+    }
+
+    /// Synchronous download of a URL to a local file with progress reporting.
+    /// Only call off the main thread.
+    private static func download(
+        url: URL,
+        to destination: URL,
+        expectedSize: Int64?,
+        onProgress: @escaping (Double) -> Void
+    ) -> Result<Void, UpdateError> {
         let semaphore = DispatchSemaphore(value: 0)
-        var result: Result<Void, UpdateError> = .failure(
-            .downloadFailed("Download did not complete."))
+        let delegate = FileDownloadDelegate(
+            destination: destination, expectedSize: expectedSize,
+            onProgress: onProgress, semaphore: semaphore)
 
         var request = URLRequest(url: url)
         request.setValue("iMonitor", forHTTPHeaderField: "User-Agent")
@@ -532,39 +659,9 @@ final class UpdateManager {
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 120
         config.waitsForConnectivity = false
-        let session = URLSession(configuration: config)
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
 
-        let task = session.downloadTask(with: request) { tempURL, response, error in
-            defer { semaphore.signal() }
-            if let error = error {
-                result = .failure(.downloadFailed(error.localizedDescription))
-                return
-            }
-            guard let http = response as? HTTPURLResponse else {
-                result = .failure(.downloadFailed("Unexpected response from GitHub."))
-                return
-            }
-            guard (200..<300).contains(http.statusCode) else {
-                result = .failure(.downloadFailed("GitHub returned HTTP \(http.statusCode)."))
-                return
-            }
-            guard let tempURL = tempURL else {
-                result = .failure(.downloadFailed("No data was received."))
-                return
-            }
-            do {
-                let fm = FileManager.default
-                if fm.fileExists(atPath: destination.path) {
-                    try fm.removeItem(at: destination)
-                }
-                try fm.moveItem(at: tempURL, to: destination)
-                result = .success(())
-            } catch {
-                result = .failure(
-                    .downloadFailed(
-                        "Could not save the downloaded file: \(error.localizedDescription)"))
-            }
-        }
+        let task = session.downloadTask(with: request)
         task.resume()
 
         if semaphore.wait(timeout: .now() + 150) == .timedOut {
@@ -573,7 +670,7 @@ final class UpdateManager {
             return .failure(.downloadFailed("The download timed out."))
         }
         session.finishTasksAndInvalidate()
-        return result
+        return delegate.result()
     }
 
     // MARK: - Install helpers

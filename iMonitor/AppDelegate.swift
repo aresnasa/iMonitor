@@ -1057,6 +1057,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Update UI helpers
 
     private var updatingAlert: NSAlert?
+    private var updatingProgressBar: NSProgressIndicator?
+    private var updatingProgressLabel: NSTextField?
     /// Set when the user hides the progress alert during an update. Later
     /// stage messages must not pop it back up (one click is enough), while the
     /// update itself keeps running and relaunches when done.
@@ -1095,6 +1097,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 if !automatic || (self.panel?.isVisible ?? false) {
                     self.presentUpdatingSheet(message: message)
                 }
+            },
+            onDownloadProgress: { [weak self] fraction in
+                self?.updateDownloadProgress(fraction)
             },
             onComplete: { [weak self] result in
                 guard let self = self else { return }
@@ -1144,6 +1149,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         alert.alertStyle = .informational
         alert.messageText = "Updating iMonitor…"
         alert.informativeText = message + "\nThe app will relaunch automatically when done."
+        let (accessory, bar, label) = makeUpdatingAccessoryView()
+        alert.accessoryView = accessory
+        updatingProgressBar = bar
+        updatingProgressLabel = label
         alert.addButton(withTitle: "Hide")
         // Non-blocking: don't use runModal here, or the main queue could stop
         // draining and the update completion would never dismiss the alert.
@@ -1161,12 +1170,50 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Determinate download bar plus a percentage label. Starts indeterminate
+    /// so non-download stages (Homebrew, verification, install) still show
+    /// activity; the first progress callback switches it to a fill bar.
+    private func makeUpdatingAccessoryView() -> (NSView, NSProgressIndicator, NSTextField) {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 20))
+        let bar = NSProgressIndicator(frame: NSRect(x: 0, y: 2, width: 288, height: 16))
+        bar.style = .bar
+        bar.controlSize = .small
+        bar.minValue = 0
+        bar.maxValue = 1
+        bar.doubleValue = 0
+        bar.isIndeterminate = true
+        bar.startAnimation(nil)
+        let label = NSTextField(labelWithString: "")
+        label.frame = NSRect(x: 296, y: 2, width: 44, height: 16)
+        label.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        label.alignment = .right
+        label.textColor = .secondaryLabelColor
+        container.addSubview(bar)
+        container.addSubview(label)
+        return (container, bar, label)
+    }
+
+    /// Update the download progress bar/label (main thread).
+    private func updateDownloadProgress(_ fraction: Double) {
+        guard let bar = updatingProgressBar else { return }
+        let clamped = min(max(fraction, 0), 1)
+        if bar.isIndeterminate {
+            bar.stopAnimation(nil)
+            bar.isIndeterminate = false
+        }
+        bar.doubleValue = clamped
+        updatingProgressLabel?.stringValue = "\(Int((clamped * 100).rounded()))%"
+    }
+
     @objc private func dismissUpdatingAlertFromButton(_ sender: AnyObject?) {
         isUpdateProgressDismissed = true
         dismissUpdatingSheet()
     }
 
     private func dismissUpdatingSheet() {
+        updatingProgressBar?.stopAnimation(nil)
+        updatingProgressBar = nil
+        updatingProgressLabel = nil
         guard let alert = updatingAlert else { return }
         updatingAlert = nil
         if let panel = panel, panel.attachedSheet === alert.window {
