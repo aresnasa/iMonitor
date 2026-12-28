@@ -114,21 +114,46 @@ push_cask_to_tap() {
     local dry_run="$1" cask_content="$2" commit_msg="$3"
 
     if $dry_run; then
-        info "[DRY RUN] Would update Casks/imonitor.rb"
+        info "[DRY RUN] Would update the Homebrew cask"
         echo ""; echo "$cask_content"; return 0
     fi
 
     local brew_tmpdir; brew_tmpdir="$(mktemp -d)"
     info "Cloning ${GITHUB_OWNER}/${HOMEBREW_TAP_REPO}…"
-    gh repo clone "${GITHUB_OWNER}/${HOMEBREW_TAP_REPO}" "$brew_tmpdir" -- --depth 1 2>&1 \
-        | while IFS= read -r line; do info "$line"; done
+    # TLS resets through the release proxy are transient; a failed clone used
+    # to abort the whole release after the GitHub release was already public.
+    local clone_ok=false
+    local attempt
+    for attempt in 1 2 3; do
+        rm -rf "$brew_tmpdir"
+        mkdir -p "$brew_tmpdir"
+        if gh repo clone "${GITHUB_OWNER}/${HOMEBREW_TAP_REPO}" "$brew_tmpdir" -- --depth 1 2>&1 \
+            | while IFS= read -r line; do info "$line"; done; then
+            clone_ok=true
+            break
+        fi
+        warn "Clone failed (attempt ${attempt}/3) — retrying in 2s…"
+        sleep 2
+    done
+    if ! $clone_ok; then
+        rm -rf "$brew_tmpdir"
+        fail "Could not clone ${GITHUB_OWNER}/${HOMEBREW_TAP_REPO} after 3 attempts — rerun with --release ${VERSION} --fix-sha to update only the cask"
+    fi
 
-    mkdir -p "$brew_tmpdir/Casks"
-    printf '%s\n' "$cask_content" > "$brew_tmpdir/Casks/imonitor.rb"
+    # The tap tracks the cask as Casks/iMonitor.rb (capital M). Resolve the
+    # tracked spelling instead of hard-coding a lowercase path, which on a
+    # case-sensitive volume would leave the real cask stale.
+    local cask_rel="Casks/imonitor.rb"
+    if [ -f "$brew_tmpdir/Casks/iMonitor.rb" ] && [ ! -f "$brew_tmpdir/Casks/imonitor.rb" ]; then
+        cask_rel="Casks/iMonitor.rb"
+    fi
+    local cask_path="$brew_tmpdir/$cask_rel"
+    mkdir -p "$(dirname "$cask_path")"
+    printf '%s\n' "$cask_content" > "$cask_path"
 
     # Style validation (best-effort, may fail due to network)
     step "Validating cask style"
-    if brew style --fix "$brew_tmpdir/Casks/imonitor.rb" 2>&1 \
+    if brew style --fix "$cask_path" 2>&1 \
             | while IFS= read -r line; do info "$line"; done; then
         success "brew style: clean"
     else
@@ -140,12 +165,30 @@ push_cask_to_tap() {
         info "Homebrew cask already up to date"
     else
         git -C "$brew_tmpdir" commit -m "$commit_msg"
-        git -C "$brew_tmpdir" push origin main 2>&1 \
-            | while IFS= read -r line; do info "$line"; done
+        local push_ok=false
+        for attempt in 1 2 3; do
+            if git -C "$brew_tmpdir" push origin main 2>&1 \
+                | while IFS= read -r line; do info "$line"; done; then
+                push_ok=true
+                break
+            fi
+            warn "Push failed (attempt ${attempt}/3) — retrying in 2s…"
+            sleep 2
+        done
+        if ! $push_ok; then
+            fail "Could not push the Homebrew cask to ${GITHUB_OWNER}/${HOMEBREW_TAP_REPO} — rerun with --release ${VERSION} --fix-sha to update only the cask"
+        fi
         success "Cask pushed to ${GITHUB_OWNER}/${HOMEBREW_TAP_REPO}"
     fi
 
-    [ -f "$LOCAL_TAP_CASK" ] && printf '%s\n' "$cask_content" > "$LOCAL_TAP_CASK"
+    # Keep the local tap copy in sync (same filename resolution as above).
+    local local_cask="$LOCAL_TAP_CASK"
+    if [ -f "${LOCAL_TAP_CASK%/*}/iMonitor.rb" ] && [ ! -f "$LOCAL_TAP_CASK" ]; then
+        local_cask="${LOCAL_TAP_CASK%/*}/iMonitor.rb"
+    fi
+    if [ -f "$local_cask" ]; then
+        printf '%s\n' "$cask_content" > "$local_cask"
+    fi
     rm -rf "$brew_tmpdir"
 
     step "Verifying cask download (brew fetch)"
@@ -508,7 +551,7 @@ if $RELEASE_MODE; then
         info "[DRY RUN] Skipping gh auth check"
     fi
     git rev-parse --git-dir &>/dev/null || fail "Not a git repo"
-    if ! $DRY_RUN && git tag -l "$TAG" | grep -q "$TAG"; then
+    if ! $DRY_RUN && ! $FIX_SHA && git tag -l "$TAG" | grep -q "$TAG"; then
         $FORCE && warn "Tag $TAG exists — will overwrite (--force)" || fail "Tag $TAG exists. Use --force."
     fi
     success "Prerequisites OK"
