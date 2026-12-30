@@ -176,30 +176,8 @@ struct ContentView: View {
                         .font(.system(size: 9, weight: .medium))
                         .foregroundColor(.secondary)
                         .padding(.trailing, 2)
-                    ForEach(SortField.allCases, id: \.self) { field in
-                        let isActive = viewModel.sortField == field
-                        Button(action: { viewModel.sortTapped(field) }) {
-                            HStack(spacing: 2) {
-                                Text(field.displayName)
-                                // Indicator keeps its slot when inactive so the bar doesn't jump.
-                                Image(
-                                    systemName: viewModel.sortAscending
-                                        ? "chevron.up" : "chevron.down"
-                                )
-                                .font(.system(size: 7, weight: .bold))
-                                .opacity(isActive ? 1 : 0)
-                            }
-                            .font(.system(size: 10, weight: isActive ? .semibold : .regular))
-                            .foregroundColor(isActive ? .accentColor : .secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(isActive ? Color.accentColor.opacity(0.12) : Color.clear)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .help("Sort by \(field.displayName) · click again to reverse")
+                    ForEach(SortField.toolbarFields, id: \.self) { field in
+                        SortFieldControl(field: field)
                     }
                 }
 
@@ -340,6 +318,61 @@ struct ContentView: View {
     }
 }
 
+/// Top-level sort control. NET and DISK open a metric picker so their total,
+/// directional, and read/write values are all reachable without crowding the bar.
+private struct SortFieldControl: View {
+    let field: SortField
+    @ObservedObject private var viewModel = SharedStore.listViewModel
+
+    var body: some View {
+        if field.subfields.count > 1 {
+            Menu {
+                ForEach(field.subfields, id: \.self) { option in
+                    Button(action: { viewModel.sortTapped(option) }) {
+                        HStack {
+                            Text(option.detailDisplayName)
+                            if viewModel.sortField == option {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                label
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Choose a \(field.displayName) metric · selecting it again reverses the order")
+        } else {
+            Button(action: { viewModel.sortTapped(field) }) {
+                label
+            }
+            .buttonStyle(.plain)
+            .help("Sort by \(field.detailDisplayName) · click again to reverse")
+        }
+    }
+
+    private var label: some View {
+        let isActive = viewModel.sortField.group == field
+        let displayedField = isActive ? viewModel.sortField : field
+        return HStack(spacing: 2) {
+            Text(displayedField.displayName)
+            // Reserve the direction arrow's slot so the rest of the bar stays put.
+            Image(systemName: viewModel.sortAscending ? "chevron.up" : "chevron.down")
+                .font(.system(size: 7, weight: .bold))
+                .opacity(isActive ? 1 : 0)
+        }
+        .font(.system(size: 10, weight: isActive ? .semibold : .regular))
+        .foregroundColor(isActive ? .accentColor : .secondary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: 3)
+                .fill(isActive ? Color.accentColor.opacity(0.12) : Color.clear)
+        )
+    }
+}
+
 struct UsageBarRow: View {
     let label: String
     let pct: Double
@@ -427,6 +460,7 @@ struct ProcessRow: View {
     var processEntity: ProcessEntity
     var maxTotal: Int
     @ObservedObject var processColumns = SharedStore.processColumnsModel
+    @ObservedObject private var listViewModel = SharedStore.listViewModel
 
     var body: some View {
         let appInfo = getAppInfo(pid: processEntity.pid, name: processEntity.name)
@@ -478,8 +512,8 @@ struct ProcessRow: View {
         )
     }
 
-    /// One resource column: a small label (CPU / MEM / GPU / R / W, or a ↓ / ↑
-    /// arrow for the network pair) before a monospaced value.
+    /// One sortable resource column: a small label (CPU / MEM / GPU / R / W, or
+    /// a ↓ / ↑ arrow for the network pair) before a monospaced value.
     @ViewBuilder
     private func metricColumn(
         _ column: ProcessColumn, inActive: Bool, outActive: Bool
@@ -489,39 +523,46 @@ struct ProcessRow: View {
             metricValue(
                 label: "CPU",
                 value: formatProcessPercent(processEntity.cpuUsage),
-                active: processEntity.cpuUsage > 0.001)
+                active: processEntity.cpuUsage > 0.001,
+                sortField: .cpu)
         case .memory:
             metricValue(
                 label: "MEM",
                 value: formatBytesCompact(bytes: Int(processEntity.memoryUsed)),
-                active: processEntity.memoryUsed > 0)
+                active: processEntity.memoryUsed > 0,
+                sortField: .memory)
         case .gpu:
             metricValue(
                 label: "GPU",
                 value: formatGpuPercent(processEntity.gpuUsage),
-                active: processEntity.gpuUsage > 0.001)
+                active: processEntity.gpuUsage > 0.001,
+                sortField: .gpu)
         case .networkDown:
             metricValue(
                 label: "↓",
                 labelFont: .system(size: 9),
                 value: formatBytesCompact(bytes: processEntity.inBytes),
-                active: inActive)
+                active: inActive,
+                sortField: .networkDownload)
         case .networkUp:
             metricValue(
                 label: "↑",
                 labelFont: .system(size: 9),
                 value: formatBytesCompact(bytes: processEntity.outBytes),
-                active: outActive)
+                active: outActive,
+                sortField: .networkUpload)
         case .diskRead:
             metricValue(
                 label: "R",
                 value: formatBytesCompact(bytes: processEntity.diskReadBytes),
-                active: processEntity.diskReadBytes > 0)
+                active: processEntity.diskReadBytes > 0,
+                sortField: .diskRead)
         case .diskWrite:
             metricValue(
                 label: "W",
                 value: formatBytesCompact(bytes: processEntity.diskWriteBytes),
-                active: processEntity.diskWriteBytes > 0)
+                active: processEntity.diskWriteBytes > 0,
+                sortField: .diskWrite)
         }
     }
 
@@ -529,19 +570,33 @@ struct ProcessRow: View {
         label: String,
         labelFont: Font = .system(size: 8, weight: .medium),
         value: String,
-        active: Bool
+        active: Bool,
+        sortField: SortField
     ) -> some View {
-        HStack(spacing: 1) {
-            Text(label)
-                .font(labelFont)
-                .foregroundColor(active ? .secondary : Color.secondary.opacity(0.35))
-            Text(value)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundColor(active ? .primary : Color.secondary.opacity(0.35))
-                .frame(width: 36, alignment: .trailing)
+        let isSortActive = listViewModel.sortField == sortField
+        return Button(action: { listViewModel.sortTapped(sortField) }) {
+            HStack(spacing: 1) {
+                Text(label)
+                    .font(labelFont)
+                    .foregroundColor(
+                        isSortActive
+                            ? .accentColor
+                            : (active ? .secondary : Color.secondary.opacity(0.35)))
+                Text(value)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(
+                        isSortActive
+                            ? .accentColor
+                            : (active ? .primary : Color.secondary.opacity(0.35))
+                    )
+                    .frame(width: 36, alignment: .trailing)
+            }
+            .contentShape(Rectangle())
         }
-        // Metrics keep their intrinsic size: no wrap, no compression.
+        .buttonStyle(.plain)
+        // Every row exposes the same metric action; the active one is accent-colored.
         .fixedSize()
+        .help("Sort by \(sortField.detailDisplayName) · click again to reverse")
     }
 }
 

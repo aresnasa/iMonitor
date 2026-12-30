@@ -4,10 +4,46 @@ enum SortField: String, CaseIterable {
     case cpu = "CPU"
     case memory = "MEM"
     case network = "NET"
+    case networkDownload = "NET ↓"
+    case networkUpload = "NET ↑"
     case gpu = "GPU"
     case disk = "DISK"
+    case diskRead = "DISK R"
+    case diskWrite = "DISK W"
+
+    static let toolbarFields: [SortField] = [.cpu, .memory, .network, .gpu, .disk]
 
     var displayName: String { rawValue }
+
+    var detailDisplayName: String {
+        switch self {
+        case .cpu: return "CPU"
+        case .memory: return "Memory"
+        case .network: return "Network Total (↓ + ↑)"
+        case .networkDownload: return "Network Download ↓"
+        case .networkUpload: return "Network Upload ↑"
+        case .gpu: return "GPU"
+        case .disk: return "Disk Total (R + W)"
+        case .diskRead: return "Disk Read"
+        case .diskWrite: return "Disk Write"
+        }
+    }
+
+    var group: SortField {
+        switch self {
+        case .networkDownload, .networkUpload: return .network
+        case .diskRead, .diskWrite: return .disk
+        default: return self
+        }
+    }
+
+    var subfields: [SortField] {
+        switch self {
+        case .network: return [.network, .networkDownload, .networkUpload]
+        case .disk: return [.disk, .diskRead, .diskWrite]
+        default: return [self]
+        }
+    }
 }
 
 class ListViewModel: ObservableObject {
@@ -82,10 +118,18 @@ class ListViewModel: ObservableObject {
                 order = Self.compare(lhs.gpuUsage, rhs.gpuUsage)
             case .network:
                 order = Self.compare(lhs.inBytes + lhs.outBytes, rhs.inBytes + rhs.outBytes)
+            case .networkDownload:
+                order = Self.compare(lhs.inBytes, rhs.inBytes)
+            case .networkUpload:
+                order = Self.compare(lhs.outBytes, rhs.outBytes)
             case .disk:
                 order = Self.compare(
                     lhs.diskReadBytes + lhs.diskWriteBytes,
                     rhs.diskReadBytes + rhs.diskWriteBytes)
+            case .diskRead:
+                order = Self.compare(lhs.diskReadBytes, rhs.diskReadBytes)
+            case .diskWrite:
+                order = Self.compare(lhs.diskWriteBytes, rhs.diskWriteBytes)
             }
             // Ties always fall back to name A→Z, whatever the metric direction.
             if order == .orderedSame { return lhs.name < rhs.name }
