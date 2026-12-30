@@ -326,21 +326,10 @@ private struct SortFieldControl: View {
 
     var body: some View {
         if field.subfields.count > 1 {
-            Menu {
-                ForEach(field.subfields, id: \.self) { option in
-                    Button(action: { viewModel.sortTapped(option) }) {
-                        HStack {
-                            Text(option.detailDisplayName)
-                            if viewModel.sortField == option {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            } label: {
+            Button(action: presentSortMenu) {
                 label
             }
-            .menuStyle(.borderlessButton)
+            .buttonStyle(.plain)
             .fixedSize()
             .help("Choose a \(field.displayName) metric · selecting it again reverses the order")
         } else {
@@ -361,6 +350,10 @@ private struct SortFieldControl: View {
             Image(systemName: viewModel.sortAscending ? "chevron.up" : "chevron.down")
                 .font(.system(size: 7, weight: .bold))
                 .opacity(isActive ? 1 : 0)
+            if field.subfields.count > 1 {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .semibold))
+            }
         }
         .font(.system(size: 10, weight: isActive ? .semibold : .regular))
         .foregroundColor(isActive ? .accentColor : .secondary)
@@ -370,6 +363,48 @@ private struct SortFieldControl: View {
             RoundedRectangle(cornerRadius: 3)
                 .fill(isActive ? Color.accentColor.opacity(0.12) : Color.clear)
         )
+    }
+
+    private func presentSortMenu() {
+        guard let event = NSApp.currentEvent,
+            let contentView = event.window?.contentView ?? NSApp.keyWindow?.contentView
+        else { return }
+
+        let selectionHandler = SortMenuSelectionHandler { [weak viewModel] field in
+            viewModel?.sortTapped(field)
+        }
+        let menu = NSMenu()
+        for option in field.subfields {
+            let item = NSMenuItem(
+                title: option.detailDisplayName,
+                action: #selector(SortMenuSelectionHandler.select(_:)),
+                keyEquivalent: "")
+            item.target = selectionHandler
+            item.representedObject = option.rawValue
+            item.state = viewModel.sortField == option ? .on : .off
+            menu.addItem(item)
+        }
+
+        // The system MenuStyle ignores label fonts on macOS. A plain button plus
+        // native menu keeps the toolbar compact without giving up menu behavior.
+        withExtendedLifetime(selectionHandler) {
+            NSMenu.popUpContextMenu(menu, with: event, for: contentView)
+        }
+    }
+}
+
+private final class SortMenuSelectionHandler: NSObject {
+    private let onSelect: (SortField) -> Void
+
+    init(onSelect: @escaping (SortField) -> Void) {
+        self.onSelect = onSelect
+    }
+
+    @objc func select(_ item: NSMenuItem) {
+        guard let rawValue = item.representedObject as? String,
+            let field = SortField(rawValue: rawValue)
+        else { return }
+        onSelect(field)
     }
 }
 
