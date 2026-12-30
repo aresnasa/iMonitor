@@ -5,9 +5,9 @@
 //  Created by f.zou on 2021/5/23.
 //
 
-import Foundation
 import Cocoa
 import Darwin
+import Foundation
 
 func formatBytes(bytes: Int) -> String {
     let kbyte = Float(bytes) / 1024
@@ -15,9 +15,9 @@ func formatBytes(bytes: Int) -> String {
         return "0 KB/s"
     }
     if kbyte < 1024 {
-        return String(format:"%.1f KB/s", kbyte)
+        return String(format: "%.1f KB/s", kbyte)
     }
-    return String(format:"%.1f MB/s", kbyte / 1024)
+    return String(format: "%.1f MB/s", kbyte / 1024)
 }
 
 /// Compact unit format for list rows: "55K", "9.1M", "1.2G", "—" for 0.
@@ -46,6 +46,8 @@ struct AppInfo {
 private var APP_INFO_CACHE = [Int: AppInfo]()
 private let APP_INFO_CACHE_LOCK = NSLock()
 private let CACHE_TTL = 3600
+private let CACHE_PRUNE_INTERVAL = 300
+private var LAST_CACHE_PRUNE = 0
 
 /// Resolve icon + display name for a PID:
 /// 1. Try `NSRunningApplication(pid)` directly (GUI apps).
@@ -59,15 +61,24 @@ func getAppInfo(pid: Int, name: String) -> AppInfo? {
     let timestamp = Int(NSDate().timeIntervalSince1970)
 
     var cachedResult: AppInfo?
+    var shouldPruneCache = false
     APP_INFO_CACHE_LOCK.withLock {
-        // Prune stale entries for dead PIDs (periodic, not every call)
-        if APP_INFO_CACHE.count > 200 {
-            let pidsToKeep = Set(activePids())
-            APP_INFO_CACHE = APP_INFO_CACHE.filter { pidsToKeep.contains($0.key) }
-        }
-
         if let cached = APP_INFO_CACHE[pid], (timestamp - cached.updateTime) < CACHE_TTL {
             cachedResult = cached
+        }
+        if APP_INFO_CACHE.count > 200,
+            timestamp - LAST_CACHE_PRUNE >= CACHE_PRUNE_INTERVAL
+        {
+            LAST_CACHE_PRUNE = timestamp
+            shouldPruneCache = true
+        }
+    }
+    if shouldPruneCache {
+        // Keep process enumeration outside the cache lock, and do it at most
+        // once per interval rather than once for every visible process row.
+        let pidsToKeep = Set(activePids())
+        APP_INFO_CACHE_LOCK.withLock {
+            APP_INFO_CACHE = APP_INFO_CACHE.filter { pidsToKeep.contains($0.key) }
         }
     }
     if let result = cachedResult { return result }
@@ -126,7 +137,8 @@ private func activePids() -> [Int] {
     guard count > 0 else { return [] }
     let bufSize = Int(count) / MemoryLayout<pid_t>.size + 16
     var pids = [pid_t](repeating: 0, count: bufSize)
-    count = proc_listpids(UInt32(PROC_ALL_PIDS), 0, &pids, Int32(bufSize * MemoryLayout<pid_t>.size))
+    count = proc_listpids(
+        UInt32(PROC_ALL_PIDS), 0, &pids, Int32(bufSize * MemoryLayout<pid_t>.size))
     guard count > 0 else { return [] }
     let n = Int(count) / MemoryLayout<pid_t>.size
     return (0..<n).map { Int(pids[$0]) }.filter { $0 > 0 }

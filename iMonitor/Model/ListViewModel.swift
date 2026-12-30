@@ -62,34 +62,35 @@ class ListViewModel: ObservableObject {
     var gcCounter = 0
 
     public func updateData(newItems: [ProcessEntity]) {
-        if shouldClearItemsForReduceSomeMemory() {
-            items.removeAll()
-        }
-
+        // Merge and sort a local snapshot, then publish once. Assigning each
+        // metric through the @Published array used to emit several view updates
+        // per process on every network frame.
+        var updatedItems = shouldClearItemsForReduceSomeMemory() ? [] : items
         var pid2IndexForItems = [Int: Int]()
         var pidInNewItems = Set<Int>()
-        for i in 0..<items.count {
-            pid2IndexForItems[items[i].pid] = i
+        for i in 0..<updatedItems.count {
+            pid2IndexForItems[updatedItems[i].pid] = i
         }
 
         for newItem in newItems {
             if let i = pid2IndexForItems[newItem.pid] {
-                items[i].inBytes = newItem.inBytes
-                items[i].outBytes = newItem.outBytes
-                items[i].cpuUsage = newItem.cpuUsage
-                items[i].memoryUsed = newItem.memoryUsed
-                items[i].gpuUsage = newItem.gpuUsage
-                items[i].diskReadBytes = newItem.diskReadBytes
-                items[i].diskWriteBytes = newItem.diskWriteBytes
+                var item = updatedItems[i]
+                item.inBytes = newItem.inBytes
+                item.outBytes = newItem.outBytes
+                item.cpuUsage = newItem.cpuUsage
+                item.memoryUsed = newItem.memoryUsed
+                item.gpuUsage = newItem.gpuUsage
+                item.diskReadBytes = newItem.diskReadBytes
+                item.diskWriteBytes = newItem.diskWriteBytes
+                updatedItems[i] = item
             } else {
-                items.append(newItem)
+                updatedItems.append(newItem)
             }
             pidInNewItems.insert(newItem.pid)
         }
 
-        items.removeAll { !pidInNewItems.contains($0.pid) }
-
-        resort()
+        updatedItems.removeAll { !pidInNewItems.contains($0.pid) }
+        items = sort(items: updatedItems)
     }
 
     private func resort() {

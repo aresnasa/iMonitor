@@ -200,7 +200,7 @@ struct ContentView: View {
             // content's ideal width otherwise, so the list shrank to a narrow
             // column and floated in the middle of a widened panel.
             ScrollView(.vertical, showsIndicators: true) {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     if globalModel.viewMode == .process {
                         let maxTotal =
                             viewModel.items
@@ -325,44 +325,47 @@ private struct SortFieldControl: View {
     @ObservedObject private var viewModel = SharedStore.listViewModel
 
     var body: some View {
-        if field.subfields.count > 1 {
-            Button(action: presentSortMenu) {
-                label
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .help("Choose a \(field.displayName) metric · selecting it again reverses the order")
-        } else {
-            Button(action: { viewModel.sortTapped(field) }) {
-                label
-            }
-            .buttonStyle(.plain)
-            .help("Sort by \(field.detailDisplayName) · click again to reverse")
-        }
-    }
-
-    private var label: some View {
         let isActive = viewModel.sortField.group == field
         let displayedField = isActive ? viewModel.sortField : field
-        return HStack(spacing: 2) {
-            Text(displayedField.displayName)
-            // Reserve the direction arrow's slot so the rest of the bar stays put.
-            Image(systemName: viewModel.sortAscending ? "chevron.up" : "chevron.down")
-                .font(.system(size: 7, weight: .bold))
-                .opacity(isActive ? 1 : 0)
-            if field.subfields.count > 1 {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 7, weight: .semibold))
+        let hasSubfields = field.subfields.count > 1
+        HStack(spacing: 0) {
+            // The main area always performs sorting. The default NET/DISK values
+            // are their totals; choosing a subfield makes that the direct action.
+            Button(action: { viewModel.sortTapped(displayedField) }) {
+                HStack(spacing: 2) {
+                    Text(displayedField.displayName)
+                    // Reserve the direction arrow's slot so the bar stays put.
+                    Image(systemName: viewModel.sortAscending ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 7, weight: .bold))
+                        .opacity(isActive ? 1 : 0)
+                }
+                .padding(.leading, 6)
+                .padding(.trailing, hasSubfields ? 0 : 6)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Sort by \(displayedField.detailDisplayName) · click again to reverse")
+
+            if hasSubfields {
+                Button(action: presentSortMenu) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7, weight: .semibold))
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Choose a \(field.displayName) subfield")
             }
         }
         .font(.system(size: 10, weight: isActive ? .semibold : .regular))
         .foregroundColor(isActive ? .accentColor : .secondary)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
         .background(
             RoundedRectangle(cornerRadius: 3)
                 .fill(isActive ? Color.accentColor.opacity(0.12) : Color.clear)
         )
+        .fixedSize()
     }
 
     private func presentSortMenu() {
@@ -382,6 +385,9 @@ private struct SortFieldControl: View {
             item.target = selectionHandler
             item.representedObject = option.rawValue
             item.state = viewModel.sortField == option ? .on : .off
+            item.attributedTitle = NSAttributedString(
+                string: option.detailDisplayName,
+                attributes: [.font: NSFont.systemFont(ofSize: 10)])
             menu.addItem(item)
         }
 

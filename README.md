@@ -23,7 +23,8 @@ write throughput, summed from the IORegistry's `IOBlockStorageDriver`
 counters across every block device; an added or ejected disk only resets its
 own baseline. Per-process disk activity comes from `proc_pid_rusage` and is
 shown as bytes transferred during each system sample. The **NET** and **DISK**
-sort menus offer totals and individual download/upload or read/write metrics.
+buttons sort directly by download-plus-upload and read-plus-write totals; their
+adjacent chevrons offer individual download/upload or read/write metrics.
 Clicking any metric in a process row selects that exact sort; click it again to
 reverse the order. Processes owned by other users can report no per-process
 disk counters (macOS restricts `proc_pid_rusage`), but their I/O is still
